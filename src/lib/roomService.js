@@ -1,0 +1,228 @@
+// src/lib/roomService.js
+import {
+    ref,
+    set,
+    update,
+    get,
+    remove,
+    onValue,
+    onDisconnect,
+    query,
+    orderByChild,
+    endAt,
+    limitToFirst
+} from 'firebase/database';
+import { db } from './firebase.js';
+
+function generateRoomCode() {
+    const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
+    let code = '';
+    for (let i = 0; i < 4; i++) {
+        code += chars[Math.floor(Math.random() * chars.length)];
+    }
+    return code;
+}
+
+export async function cleanupOldRooms() {
+    const cutoff = Date.now() - 24 * 60 * 60 * 1000;
+    const oldRoomsQuery = query(
+        ref(db, 'rooms'),
+        orderByChild('meta/createdAt'),
+        endAt(cutoff),
+        limitToFirst(10)
+    );
+
+    const snap = await get(oldRoomsQuery);
+    if (!snap.exists()) return;
+
+    const deletions = {};
+    snap.forEach((child) => {
+        deletions[`rooms/${child.key}`] = null;
+    });
+
+    await update(ref(db), deletions);
+}
+
+export async function createRoom(hostId) {
+    cleanupOldRooms().catch(() => { });
+
+    let roomCode;
+    let exists = true;
+
+    while (exists) {
+        roomCode = generateRoomCode();
+        const snap = await get(ref(db, `rooms/${roomCode}/meta`));
+        exists = snap.exists();
+    }
+
+    const roomRef = ref(db, `rooms/${roomCode}`);
+
+    await set(roomRef, {
+        meta: {
+            hostId,
+            status: 'lobby',
+            createdAt: Date.now(),
+            settings: {
+                totalRounds: 10,
+                regions: ['finnish', 'international'],
+                genres: ['pop', 'rock', 'hiphop', 'electronic', 'metal'],
+                decades: ['80s', '90s', '00s', '10s', '20s'],
+                breakpoints: { 0: 1, 1: 2, 2: 4, 3: 8, 4: 15, 5: 30 }
+            }
+        },
+        players: {},
+        currentRound: null,
+        guesses: {}
+    });
+
+    return roomCode;
+}
+
+export async function updateRoomSettings(roomCode, partialSettings) {
+    await update(ref(db, `rooms/${roomCode}/meta/settings`), partialSettings);
+}
+
+export async function joinRoom(roomCode, playerId, playerName) {
+    const code = roomCode.toUpperCase().trim();
+    const roomSnap = await get(ref(db, `rooms/${code}/meta`));
+
+    if (!roomSnap.exists()) {
+        throw new Error('Room not found!');
+    }
+
+    const playerRef = ref(db, `rooms/${code}/players/${playerId}`);
+
+    await set(playerRef, {
+        name: playerName.trim(),
+        score: 0,
+        streak: 0,
+        connected: true
+    });
+
+    onDisconnect(ref(db, `rooms/${code}/players/${playerId}/connected`)).set(false);
+
+    return code;
+}
+
+export async function reconnectToRoom(roomCode, playerId) {
+    const code = roomCode.toUpperCase().trim();
+    const roomSnap = await get(ref(db, `rooms/${code}/meta`));
+
+    if (!roomSnap.exists()) {
+        return false;
+    }
+
+    const playerSnap = await get(ref(db, `rooms/${code}/players/${playerId}`));
+    if (playerSnap.exists()) {
+        const connectedRef = ref(db, `rooms/${code}/players/${playerId}/connected`);
+        await set(connectedRef, true);
+        onDisconnect(connectedRef).set(false);
+    }
+
+    return true;
+}
+
+export async function leaveRoomDb(roomCode, playerId) {
+    if (!roomCode || !playerId) return;
+    const playerRef = ref(db, `rooms/${roomCode}/players/${playerId}/connected`);
+    await set(playerRef, false);
+}
+
+export async function deleteRoom(roomCode) {
+    if (!roomCode) return;
+    await remove(ref(db, `rooms/${roomCode}`));
+}
+
+export async function startGame(roomCode) {
+    await update(ref(db, `rooms/${roomCode}/meta`), {
+        status: 'playing'
+    });
+}
+
+export async function finishGame(roomCode) {
+    await update(ref(db, `rooms/${roomCode}/meta`), {
+        status: 'finished'
+    });
+}
+
+export async function resetToLobby(roomCode, playersMap = {}) {
+    const updates = {
+        'meta/status': 'lobby',
+        currentRound: null,
+        guesses: null
+    };
+
+    for (const playerId of Object.keys(playersMap)) {
+        updates[`players/${playerId}/score`] = 0;
+        updates[`players/${playerId}/streak`] = 0;
+    }
+
+    await update(ref(db, `rooms/${roomCode}`), updates);
+}
+
+export async function startRound(roomCode, roundNumber) {
+    await update(ref(db, `rooms/${roomCode}`), {
+        guesses: null,
+        currentRound: {
+            roundNumber,
+            snippetIndex: 0,
+            phase: 'guessing',
+            playTrigger: Date.now(),
+            reveal: null
+        }
+    });
+}
+
+export async function advanceSnippet(roomCode, nextIndex, preservedCorrectGuesses) {
+    await update(ref(db, `rooms/${roomCode}`), {
+        'currentRound/snippetIndex': nextIndex,
+        'currentRound/playTrigger': Date.now(),
+        guesses: preservedCorrectGuesses
+    });
+}
+
+export async function triggerReplay(roomCode) {
+    await update(ref(db, `rooms/${roomCode}`), {
+        'currentRound/playTrigger': Date.now()
+    });
+}
+
+export async function revealRound(roomCode, revealData, updatedPlayers) {
+    const updates = {
+        'currentRound/phase': 'revealing',
+        'currentRound/reveal': revealData
+    };
+
+    for (const [playerId, data] of Object.entries(updatedPlayers)) {
+        updates[`players/${playerId}/score`] = data.score;
+    }
+
+    await update(ref(db, `rooms/${roomCode}`), updates);
+}
+
+export async function submitGuess(roomCode, playerId, guessData) {
+    const guessRef = ref(db, `rooms/${roomCode}/guesses/${playerId}`);
+    await set(guessRef, {
+        status: 'locked',
+        snippetIndex: guessData.snippetIndex,
+        trackId: guessData.trackId ?? null,
+        title: guessData.title ?? null,
+        artist: guessData.artist ?? null,
+        submittedAt: Date.now()
+    });
+}
+
+export async function submitSkip(roomCode, playerId, snippetIndex) {
+    await set(ref(db, `rooms/${roomCode}/guesses/${playerId}`), {
+        status: 'skipped',
+        snippetIndex,
+        submittedAt: Date.now()
+    });
+}
+
+export function subscribeToRoom(roomCode, callback) {
+    const roomRef = ref(db, `rooms/${roomCode}`);
+    return onValue(roomRef, (snapshot) => {
+        callback(snapshot.val());
+    });
+}
