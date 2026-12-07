@@ -1,43 +1,39 @@
-# Svelte + Vite
+# DropGuess
 
-This template should help get you started developing with Svelte in Vite.
+A real-time multiplayer party music trivia game built with Svelte, Vite, and Firebase.
 
-## Recommended IDE Setup
+## Features
 
-[VS Code](https://code.visualstudio.com/) + [Svelte](https://marketplace.visualstudio.com/items?itemName=svelte.svelte-vscode).
+- **Classic Mode:** Listen to progressively longer clips (`1s`, `2s`, `4s`, `8s`, `15s`, `30s`)—guess earlier for more points.
+- **Speed Race Mode:** Full 30-second tracks where players race to answer first (`First Wins`) or earn ranked points (`Order of Finish`).
+- **Room-Based Multiplayer:** Host creates a 4-letter room code; players join instantly from their phones with live status updates and scoreboards.
+- **Customizable Rules:** Filter by region (Finnish / International) and genre, toggle Auto-Play, and choose between Exact, Song, or Artist matching.
 
-## Need an official Svelte framework?
+## Local Setup
 
-Check out [SvelteKit](https://github.com/sveltejs/kit#readme), which is also powered by Vite. Deploy anywhere with its serverless-first approach and adapt to various platforms, with out of the box support for TypeScript, SCSS, and Less, and easily-added support for mdsvex, GraphQL, PostCSS, Tailwind CSS, and more.
+1. Install dependencies:
+   ```bash
+   npm install
+   ```
 
-## Technical considerations
+2. Create a `.env` file in the project root with your Firebase configuration:
+   ```env
+   VITE_FIREBASE_API_KEY=your_api_key
+   VITE_FIREBASE_AUTH_DOMAIN=your_project.firebaseapp.com
+   VITE_FIREBASE_DATABASE_URL=https://your_project-default-rtdb.firebasedatabase.app
+   VITE_FIREBASE_PROJECT_ID=your_project_id
+   VITE_FIREBASE_STORAGE_BUCKET=your_project.firebasestorage.app
+   VITE_FIREBASE_MESSAGING_SENDER_ID=your_sender_id
+   VITE_FIREBASE_APP_ID=your_app_id
+   ```
 
-**Why use this over SvelteKit?**
+3. Start the development server:
+   ```bash
+   npm run dev
+   ```
 
-- It brings its own routing solution which might not be preferable for some users.
-- It is first and foremost a framework that just happens to use Vite under the hood, not a Vite app.
+## Tech Stack
 
-This template contains as little as possible to get started with Vite + Svelte, while taking into account the developer experience with regards to HMR and intellisense. It demonstrates capabilities on par with the other `create-vite` templates and is a good starting point for beginners dipping their toes into a Vite + Svelte project.
-
-Should you later need the extended capabilities and extensibility provided by SvelteKit, the template has been structured similarly to SvelteKit so that it is easy to migrate.
-
-**Why include `.vscode/extensions.json`?**
-
-Other templates indirectly recommend extensions via the README, but this file allows VS Code to prompt the user to install the recommended extension upon opening the project.
-
-**Why enable `checkJs` in the JS template?**
-
-It is likely that most cases of changing variable types in runtime are likely to be accidental, rather than deliberate. This provides advanced typechecking out of the box. Should you like to take advantage of the dynamically-typed nature of JavaScript, it is trivial to change the configuration.
-
-**Why is HMR not preserving my local component state?**
-
-HMR state preservation comes with a number of gotchas! It has been disabled by default in both `svelte-hmr` and `@sveltejs/vite-plugin-svelte` due to its often surprising behavior. You can read the details [here](https://github.com/sveltejs/svelte-hmr/tree/master/packages/svelte-hmr#preservation-of-local-state).
-
-If you have state that's important to retain within a component, consider creating an external store which would not be replaced by HMR.
-
-```js
-// store.js
-// An extremely simple external store
-import { writable } from 'svelte/store'
-export default writable(0)
-```
+- **Frontend:** Svelte & Vite
+- **Realtime Sync:** Firebase Realtime Database
+- **Audio & Search:** iTunes Search API
