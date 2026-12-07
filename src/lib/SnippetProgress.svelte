@@ -9,7 +9,6 @@
     let maxDuration = $derived(breakpoints[breakpoints.length - 1] ?? 30);
     let targetDuration = $derived(breakpoints[snippetIndex] ?? 1);
 
-    // True linear percentages so playback speed is constant
     let unlockedPercent = $derived((targetDuration / maxDuration) * 100);
     let fillPercent = $derived(Math.min(100, (elapsed / maxDuration) * 100));
 
@@ -48,37 +47,32 @@
 
 <div class="progress-wrap">
     <div class="bar-track">
-        <!-- Unlocked portion for the current round -->
         <div class="unlocked-zone" style={`width: ${unlockedPercent}%`}></div>
-
-        <!-- Constant-speed live playback fill -->
         <div class="live-fill" style={`width: ${fillPercent}%`}></div>
 
-        <!-- Proportional breakpoint ticks -->
         {#each breakpoints as sec, i}
             {#if i < breakpoints.length - 1}
-                <span
-                    class="tick"
-                    class:passed={i <= snippetIndex}
-                    style={`left: ${(sec / maxDuration) * 100}%`}
+                <span class="tick" style={`left: ${(sec / maxDuration) * 100}%`}
                 ></span>
             {/if}
         {/each}
     </div>
 
-    <!-- Non-overlapping breakpoint labels -->
-    <div class="meta-row">
-        <div class="bp-list">
-            {#each breakpoints as sec, i}
-                <span
-                    class="bp-label"
-                    class:active={i === snippetIndex}
-                    class:reached={elapsed >= sec || i < snippetIndex}
-                >
-                    {sec}s
-                </span>
-            {/each}
-        </div>
+    <div class="bp-axis">
+        {#each breakpoints as sec, i}
+            {@const pct = (sec / maxDuration) * 100}
+            <span
+                class="bp-label"
+                class:first={i === 0}
+                class:second={i === 1}
+                class:last={i === breakpoints.length - 1}
+                class:active={i === snippetIndex}
+                class:reached={elapsed >= sec || i < snippetIndex}
+                style={`left: ${pct}%`}
+            >
+                {sec}s
+            </span>
+        {/each}
     </div>
 </div>
 
@@ -86,7 +80,7 @@
     .progress-wrap {
         display: flex;
         flex-direction: column;
-        gap: 0.5rem;
+        gap: 0.35rem;
     }
 
     .bar-track {
@@ -123,25 +117,33 @@
         z-index: 2;
     }
 
-    .meta-row {
-        display: flex;
-        justify-content: space-between;
-        align-items: center;
-        gap: 0.5rem;
-    }
-
-    .bp-list {
-        display: flex;
-        align-items: center;
-        gap: 0.45rem;
-        flex-wrap: wrap;
+    .bp-axis {
+        position: relative;
+        height: 16px;
+        width: 100%;
     }
 
     .bp-label {
-        font-size: 0.74rem;
+        position: absolute;
+        top: 0;
+        transform: translateX(-50%);
+        font-size: 0.66rem;
         font-weight: 700;
         color: #475569;
+        white-space: nowrap;
         transition: color 0.18s ease;
+    }
+
+    .bp-label.first {
+        transform: translateX(-25%);
+    }
+
+    .bp-label.second {
+        transform: translateX(-10%);
+    }
+
+    .bp-label.last {
+        transform: translateX(-100%);
     }
 
     .bp-label.reached {
@@ -150,12 +152,5 @@
 
     .bp-label.active {
         color: var(--accent);
-    }
-
-    .timer {
-        font-size: 0.75rem;
-        font-weight: 600;
-        color: var(--muted);
-        white-space: nowrap;
     }
 </style>

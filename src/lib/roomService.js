@@ -43,7 +43,7 @@ export async function cleanupOldRooms() {
     await update(ref(db), deletions);
 }
 
-export async function createRoom(hostId) {
+export async function createRoom(hostId, initialSettings = {}) {
     cleanupOldRooms().catch(() => { });
 
     let roomCode;
@@ -64,9 +64,13 @@ export async function createRoom(hostId) {
             createdAt: Date.now(),
             settings: {
                 totalRounds: 10,
+                gameMode: 'classic',
+                raceRule: 'ranked',
+                autoAdvance: false,
+                matchRule: 'exact', // 'exact' | 'song' | 'artist'
                 regions: ['finnish', 'international'],
                 genres: ['pop', 'rock', 'hiphop', 'electronic', 'metal'],
-                decades: ['80s', '90s', '00s', '10s', '20s'],
+                ...initialSettings,
                 breakpoints: { 0: 1, 1: 2, 2: 4, 3: 8, 4: 15, 5: 30 }
             }
         },
@@ -218,6 +222,10 @@ export async function submitSkip(roomCode, playerId, snippetIndex) {
         snippetIndex,
         submittedAt: Date.now()
     });
+}
+
+export async function updateGuess(roomCode, playerId, partialData) {
+    await update(ref(db, `rooms/${roomCode}/guesses/${playerId}`), partialData);
 }
 
 export function subscribeToRoom(roomCode, callback) {

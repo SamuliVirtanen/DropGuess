@@ -13,8 +13,11 @@
         CheckCircle2,
         Lock,
         MinusCircle,
+        Zap,
+        Shuffle,
+        Disc3,
     } from "lucide-svelte";
-    import { searchSongs } from "./itunes.js";
+    import { searchStudioSong } from "./itunes.js";
     import {
         loadTrack,
         playSnippet,
@@ -28,9 +31,11 @@
         revealRound,
         triggerReplay,
         finishGame,
+        updateGuess,
     } from "./roomService.js";
-    import { filterSongs } from "./songCatalog.js";
+    import { loadSongCatalog, filterSongs } from "./songCatalog.js";
     import SnippetProgress from "./SnippetProgress.svelte";
+    import AlbumCover from "./AlbumCover.svelte";
 
     let { roomCode, roomData } = $props();
 
@@ -45,15 +50,26 @@
     let isLoadingTrack = $state(false);
     let isPlayingClip = $state(false);
     let clipTimer;
+    let autoReplayTimer;
+    let autoAdvanceTimer;
+    let autoNextSongTimer;
     let usedSongs = $state([]);
-    let volume = $state(0.8);
-    let pendingAction = $state(null); // 'next' | 'reveal' | null
+    let pendingAction = $state(null); // 'next' | 'reveal' | 'newSong' | null
+
+    const savedVol = parseFloat(localStorage.getItem("dg_volume"));
+    let volume = $state(Number.isFinite(savedVol) ? savedVol : 0.8);
+
+    const evaluatedSubmissions = new Set();
 
     let round = $derived(roomData?.currentRound);
     let snippetIndex = $derived(round?.snippetIndex ?? 0);
     let phase = $derived(round?.phase ?? "idle");
     let guesses = $derived(roomData?.guesses ?? {});
     let totalRounds = $derived(roomData?.meta?.settings?.totalRounds ?? 10);
+    let gameMode = $derived(roomData?.meta?.settings?.gameMode ?? "classic");
+    let raceRule = $derived(roomData?.meta?.settings?.raceRule ?? "ranked");
+    let autoAdvance = $derived(Boolean(roomData?.meta?.settings?.autoAdvance));
+    let matchRule = $derived(roomData?.meta?.settings?.matchRule ?? "exact");
     let isLastRound = $derived((round?.roundNumber ?? 0) >= totalRounds);
 
     let players = $derived(
@@ -64,9 +80,29 @@
             : [],
     );
 
+    let connectedPlayers = $derived(players.filter((p) => p.connected));
+
     let pendingPlayers = $derived(
-        players.filter((p) => p.connected && !guesses[p.id]?.status),
+        connectedPlayers.filter((p) => {
+            const st = guesses[p.id]?.status;
+            if (gameMode === "race")
+                return st !== "correct" && st !== "skipped";
+            return !st;
+        }),
     );
+
+    let allAnsweredCorrectly = $derived(
+        connectedPlayers.length > 0 &&
+            connectedPlayers.every((p) => guesses[p.id]?.status === "correct"),
+    );
+
+    let allActed = $derived(
+        connectedPlayers.length > 0 && pendingPlayers.length === 0,
+    );
+
+    $effect(() => {
+        setVolume(volume);
+    });
 
     $effect(() => {
         if (currentTrack) {
@@ -74,16 +110,146 @@
         }
     });
 
+    function clearAllTimers() {
+        clearTimeout(clipTimer);
+        clearTimeout(autoReplayTimer);
+        clearTimeout(autoAdvanceTimer);
+        clearTimeout(autoNextSongTimer);
+    }
+
+    // Cleanup timers on unmount
+    $effect(() => {
+        return () => clearAllTimers();
+    });
+
+    // Live guess evaluation
+    $effect(() => {
+        if (phase !== "guessing" || !currentTrack || !round) return;
+
+        const entries = Object.entries(guesses);
+        let correctCount = entries.filter(
+            ([, g]) => g?.status === "correct",
+        ).length;
+
+        for (const [pid, g] of entries) {
+            if (g?.status !== "locked") continue;
+
+            const evalKey = `${round.roundNumber}_${pid}_${g.submittedAt}`;
+            if (evaluatedSubmissions.has(evalKey)) continue;
+            evaluatedSubmissions.add(evalKey);
+
+            const exact = isGuessCorrect(g, currentTrack);
+            const revealPayload = {
+                title: currentTrack.title,
+                artist: currentTrack.artist,
+                albumArt: currentTrack.albumArt,
+                albumArtFallback: currentTrack.albumArtFallback,
+            };
+
+            if (exact) {
+                if (gameMode === "race" && raceRule === "first") {
+                    handleReveal(pid);
+                    return;
+                }
+
+                if (gameMode === "race") {
+                    const rank = correctCount + 1;
+                    const pts = Math.max(100, 1000 - correctCount * 200);
+                    correctCount++;
+                    updateGuess(roomCode, pid, {
+                        status: "correct",
+                        rank,
+                        pointsEarned: pts,
+                        reveal: revealPayload,
+                    });
+                } else {
+                    updateGuess(roomCode, pid, {
+                        status: "correct",
+                        pointsEarned: POINTS[snippetIndex],
+                        reveal: revealPayload,
+                    });
+                }
+            } else if (gameMode === "race") {
+                updateGuess(roomCode, pid, { status: "wrong" });
+            }
+        }
+    });
+
+    // Auto-Play: Classic (auto-advance when all act) & Speed Race (auto-reveal when all finish)
+    $effect(() => {
+        if (!autoAdvance || phase !== "guessing" || !round || isLoadingTrack)
+            return;
+
+        if (gameMode === "classic" && allActed) {
+            clearTimeout(autoReplayTimer);
+            clearTimeout(autoAdvanceTimer);
+            autoAdvanceTimer = setTimeout(() => {
+                if (allAnsweredCorrectly) {
+                    handleReveal();
+                } else {
+                    handleNextSnippet();
+                }
+            }, 900);
+        } else if (gameMode === "race" && raceRule === "ranked" && allActed) {
+            clearTimeout(autoAdvanceTimer);
+            autoAdvanceTimer = setTimeout(() => {
+                handleReveal();
+            }, 900);
+        }
+    });
+
+    // Auto-Play: Speed Race (Order of Finish) auto-starts next song after playing out the current one
+    $effect(() => {
+        if (
+            !autoAdvance ||
+            phase !== "revealing" ||
+            gameMode !== "race" ||
+            raceRule !== "ranked" ||
+            isLastRound
+        ) {
+            return;
+        }
+
+        clearTimeout(autoNextSongTimer);
+        // Let the current song play out before starting the next round
+        autoNextSongTimer = setTimeout(() => {
+            handleNextRound();
+        }, 12000);
+
+        return () => clearTimeout(autoNextSongTimer);
+    });
+
     function triggerPlayVisual(seconds) {
         clearTimeout(clipTimer);
+        clearTimeout(autoReplayTimer);
         isPlayingClip = true;
+
         clipTimer = setTimeout(() => {
             isPlayingClip = false;
+
+            // Classic Auto-Play: replay current snippet after 5s of silence
+            if (
+                autoAdvance &&
+                gameMode === "classic" &&
+                phase === "guessing" &&
+                !allActed
+            ) {
+                autoReplayTimer = setTimeout(() => {
+                    if (
+                        phase === "guessing" &&
+                        !isPlayingClip &&
+                        !isLoadingTrack
+                    ) {
+                        handleReplay();
+                    }
+                }, 5000);
+            }
         }, seconds * 1000);
     }
 
     function handleVolumeChange(e) {
         volume = parseFloat(e.target.value);
+        localStorage.setItem("dg_volume", String(volume));
         setVolume(volume);
     }
 
@@ -108,23 +274,39 @@
             .replace(/[^a-z0-9äöå]/g, "");
     }
 
-    function isExactMatch(guess, track) {
-        if (!guess?.title || !track) return false;
-        return (
-            guess.trackId === track.trackId ||
-            norm(guess.title) === norm(track.title)
-        );
+    function isTitleMatch(guess, track) {
+        const gTitle = norm(guess?.title);
+        const tTitle = norm(track?.title);
+        if (!gTitle || !tTitle) return false;
+        return gTitle === tTitle;
     }
 
     function isArtistMatch(guess, track) {
-        if (!guess?.artist || !track) return false;
-        return (
-            norm(guess.artist).includes(norm(track.artist)) ||
-            norm(track.artist).includes(norm(guess.artist))
-        );
+        const gArtist = norm(guess?.artist);
+        const tArtist = norm(track?.artist);
+        if (!gArtist || !tArtist) return false;
+        return gArtist.includes(tArtist) || tArtist.includes(gArtist);
+    }
+
+    function isExactMatch(guess, track) {
+        if (!guess?.title || !track) return false;
+        if (guess.trackId === track.trackId) return true;
+        return isTitleMatch(guess, track) && isArtistMatch(guess, track);
+    }
+
+    function isGuessCorrect(guess, track) {
+        if (!guess || !track) return false;
+        if (guess.trackId === track.trackId) return true;
+        if (matchRule === "song") return isTitleMatch(guess, track);
+        if (matchRule === "artist") return isArtistMatch(guess, track);
+        return isExactMatch(guess, track);
     }
 
     function requestNextSnippet() {
+        if (allAnsweredCorrectly) {
+            handleReveal();
+            return;
+        }
         if (pendingPlayers.length > 0) {
             pendingAction = "next";
             return;
@@ -147,35 +329,52 @@
             await handleNextSnippet();
         } else if (action === "reveal") {
             await handleReveal();
+        } else if (action === "newSong") {
+            await handleNewSongSameRound();
         }
     }
 
-    async function handleNextRound() {
-        clearTimeout(clipTimer);
+    async function loadAndStartRound(targetRoundNum) {
+        clearAllTimers();
         isPlayingClip = false;
         stopAudio();
         isLoadingTrack = true;
+        evaluatedSubmissions.clear();
 
         try {
-            const filtered = filterSongs(roomData?.meta?.settings);
-            const remaining = filtered.filter(
-                (s) => !usedSongs.includes(s.query),
-            );
-            const pool = remaining.length > 0 ? remaining : filtered;
-            const pick = pool[Math.floor(Math.random() * pool.length)];
-            usedSongs = [...usedSongs, pick.query];
+            const catalog = await loadSongCatalog();
+            const filtered = filterSongs(roomData?.meta?.settings, catalog);
+            let track = null;
 
-            const results = await searchSongs(pick.query, 1);
-            if (!results.length) throw new Error("Track not found on iTunes");
+            for (let attempt = 0; attempt < 5 && !track; attempt++) {
+                const remaining = filtered.filter(
+                    (s) => !usedSongs.includes(s.query),
+                );
+                const pool = remaining.length > 0 ? remaining : filtered;
+                const pick = pool[Math.floor(Math.random() * pool.length)];
+                usedSongs = [...usedSongs, pick.query];
 
-            currentTrack = results[0];
+                track = await searchStudioSong(pick.query);
+            }
+
+            if (!track)
+                throw new Error(
+                    "Could not find a playable studio track on iTunes",
+                );
+
+            currentTrack = track;
             await loadTrack(currentTrack.previewUrl);
             loadedUrl = currentTrack.previewUrl;
 
-            const nextRoundNum = (round?.roundNumber ?? 0) + 1;
-            await startRound(roomCode, nextRoundNum);
-            playSnippet(BREAKPOINTS[0]);
-            triggerPlayVisual(BREAKPOINTS[0]);
+            await startRound(roomCode, targetRoundNum);
+
+            if (gameMode === "race") {
+                playSnippet(30, true);
+                isPlayingClip = true;
+            } else {
+                playSnippet(BREAKPOINTS[0]);
+                triggerPlayVisual(BREAKPOINTS[0]);
+            }
         } catch (err) {
             console.error("Failed to load round:", err);
         } finally {
@@ -183,16 +382,34 @@
         }
     }
 
+    async function handleNextRound() {
+        const nextRoundNum = (round?.roundNumber ?? 0) + 1;
+        await loadAndStartRound(nextRoundNum);
+    }
+
+    async function handleNewSongSameRound() {
+        const currentRoundNum = round?.roundNumber ?? 1;
+        await loadAndStartRound(currentRoundNum);
+    }
+
     async function handleReplay() {
         if (await ensureAudioLoaded()) {
             await triggerReplay(roomCode);
-            playSnippet(BREAKPOINTS[snippetIndex]);
-            triggerPlayVisual(BREAKPOINTS[snippetIndex]);
+            if (gameMode === "race") {
+                playSnippet(30, true);
+                isPlayingClip = true;
+            } else {
+                playSnippet(BREAKPOINTS[snippetIndex]);
+                triggerPlayVisual(BREAKPOINTS[snippetIndex]);
+            }
         }
     }
 
     async function handleNextSnippet() {
-        if (snippetIndex >= BREAKPOINTS.length - 1) {
+        clearTimeout(autoReplayTimer);
+        clearTimeout(autoAdvanceTimer);
+
+        if (allAnsweredCorrectly || snippetIndex >= BREAKPOINTS.length - 1) {
             await handleReveal();
             return;
         }
@@ -201,7 +418,10 @@
         for (const [pid, g] of Object.entries(guesses)) {
             if (g.status === "correct") {
                 preserved[pid] = g;
-            } else if (g.status === "locked" && isExactMatch(g, currentTrack)) {
+            } else if (
+                g.status === "locked" &&
+                isGuessCorrect(g, currentTrack)
+            ) {
                 preserved[pid] = {
                     ...g,
                     status: "correct",
@@ -222,9 +442,9 @@
         }
     }
 
-    async function handleReveal() {
+    async function handleReveal(firstWinnerId = null) {
         if (!currentTrack) return;
-        clearTimeout(clipTimer);
+        clearAllTimers();
         isPlayingClip = false;
 
         const updatedPlayers = {};
@@ -232,18 +452,27 @@
             const g = guesses[p.id];
             let earned = 0;
 
-            if (g?.status === "correct") {
-                earned = g.pointsEarned;
-            } else if (g?.status === "locked") {
-                if (isExactMatch(g, currentTrack)) {
+            if (firstWinnerId) {
+                earned = p.id === firstWinnerId ? 1000 : 0;
+            } else if (g?.status === "correct") {
+                earned = g.pointsEarned ?? 0;
+            } else if (gameMode === "classic" && g?.status === "locked") {
+                if (isGuessCorrect(g, currentTrack)) {
                     earned = POINTS[snippetIndex];
-                } else if (isArtistMatch(g, currentTrack)) {
-                    earned = Math.round(POINTS[snippetIndex] * 0.3);
+                } else if (matchRule === "exact") {
+                    if (isTitleMatch(g, currentTrack)) {
+                        earned = Math.round(POINTS[snippetIndex] * 0.5);
+                    } else if (isArtistMatch(g, currentTrack)) {
+                        earned = Math.round(POINTS[snippetIndex] * 0.3);
+                    }
                 }
             }
-
             updatedPlayers[p.id] = { score: p.score + earned };
         }
+
+        const winnerName = firstWinnerId
+            ? (players.find((p) => p.id === firstWinnerId)?.name ?? null)
+            : null;
 
         await revealRound(
             roomCode,
@@ -252,6 +481,7 @@
                 artist: currentTrack.artist,
                 albumArt: currentTrack.albumArt,
                 albumArtFallback: currentTrack.albumArtFallback,
+                winnerName,
             },
             updatedPlayers,
         );
@@ -268,6 +498,15 @@
             class="reveal-glow"
             style={`background-image: url(${round.reveal.albumArtFallback || round.reveal.albumArt})`}
         ></div>
+    {/if}
+
+    {#if isLoadingTrack}
+        <div class="loading-overlay" transition:fade={{ duration: 120 }}>
+            <div class="spinner">
+                <Disc3 size={34} />
+            </div>
+            <span>Loading song...</span>
+        </div>
     {/if}
 
     <div class="volume-bar">
@@ -292,21 +531,21 @@
 
     {#if !round}
         <div class="idle-state">
-            <h2>Ready to start ({totalRounds} songs)</h2>
+            <h2>{totalRounds} songs ready</h2>
             <button
                 class="btn primary"
                 onclick={handleNextRound}
                 disabled={isLoadingTrack}
             >
                 <Play size={18} fill="currentColor" />
-                <span>{isLoadingTrack ? "Loading..." : "Start Round 1"}</span>
+                <span>Start</span>
             </button>
         </div>
     {:else if phase === "guessing"}
         <div class="round-header">
             <div class="round-left">
                 <span class="round-label">
-                    Round {round.roundNumber} / {totalRounds}
+                    {round.roundNumber} / {totalRounds}
                 </span>
                 {#if isPlayingClip}
                     <span class="eq" aria-hidden="true">
@@ -314,69 +553,116 @@
                     </span>
                 {/if}
             </div>
-            <span class="badge">{POINTS[snippetIndex]} pts</span>
+            {#if gameMode === "race"}
+                <span class="badge race-badge">
+                    <Zap size={12} />
+                    <span>{raceRule === "first" ? "First Wins" : "Race"}</span>
+                </span>
+            {:else}
+                <span class="badge">{POINTS[snippetIndex]}p</span>
+            {/if}
         </div>
 
-        <SnippetProgress
-            breakpoints={BREAKPOINTS}
-            {snippetIndex}
-            playTrigger={round?.playTrigger ?? 0}
-        />
+        {#if gameMode === "classic"}
+            <SnippetProgress
+                breakpoints={BREAKPOINTS}
+                {snippetIndex}
+                playTrigger={round?.playTrigger ?? 0}
+            />
 
-        <div class="controls">
-            <button
-                class="btn secondary"
-                onclick={handleReplay}
-                disabled={isLoadingTrack}
-            >
-                <RotateCcw size={16} />
-                <span>
-                    {isLoadingTrack
-                        ? "Loading..."
-                        : `Replay ${BREAKPOINTS[snippetIndex]}s`}
-                </span>
-            </button>
-            <button
-                class="btn primary"
-                onclick={requestNextSnippet}
-                disabled={isLoadingTrack}
-            >
-                {#if snippetIndex < BREAKPOINTS.length - 1}
-                    <SkipForward size={16} />
-                    <span>Next ({BREAKPOINTS[snippetIndex + 1]}s)</span>
-                {:else}
+            <div class="controls">
+                <button
+                    class="btn secondary"
+                    onclick={handleReplay}
+                    disabled={isLoadingTrack}
+                >
+                    <RotateCcw size={16} />
+                    <span>Replay</span>
+                </button>
+                <button
+                    class="btn primary"
+                    onclick={requestNextSnippet}
+                    disabled={isLoadingTrack}
+                >
+                    {#if allAnsweredCorrectly || snippetIndex >= BREAKPOINTS.length - 1}
+                        <Eye size={16} />
+                        <span>Reveal</span>
+                    {:else}
+                        <SkipForward size={16} />
+                        <span>Next ({BREAKPOINTS[snippetIndex + 1]}s)</span>
+                    {/if}
+                </button>
+            </div>
+
+            <div class="sub-controls">
+                <button
+                    class="btn secondary compact"
+                    onclick={requestReveal}
+                    disabled={isLoadingTrack}
+                >
+                    <Eye size={15} />
+                    <span>Reveal</span>
+                </button>
+                <button
+                    class="btn secondary compact"
+                    onclick={() => (pendingAction = "newSong")}
+                    disabled={isLoadingTrack}
+                >
+                    <Shuffle size={15} />
+                    <span>New Song</span>
+                </button>
+            </div>
+        {:else}
+            <!-- Speed Race mode -->
+            <div class="controls">
+                <button
+                    class="btn secondary"
+                    onclick={handleReplay}
+                    disabled={isLoadingTrack}
+                >
+                    <RotateCcw size={16} />
+                    <span>Restart</span>
+                </button>
+                <button
+                    class="btn primary"
+                    onclick={() => handleReveal()}
+                    disabled={isLoadingTrack}
+                >
                     <Eye size={16} />
                     <span>Reveal</span>
-                {/if}
-            </button>
-        </div>
+                </button>
+            </div>
 
-        <button
-            class="btn ghost compact"
-            onclick={requestReveal}
-            disabled={isLoadingTrack}
-        >
-            Reveal now
-        </button>
+            <button
+                class="btn secondary compact"
+                onclick={() => (pendingAction = "newSong")}
+                disabled={isLoadingTrack}
+            >
+                <Shuffle size={15} />
+                <span>New Song</span>
+            </button>
+        {/if}
 
         <div class="status-list">
             <h3>Players</h3>
             {#each players as p (p.id)}
                 {@const g = guesses[p.id]}
                 <div class="player-row" animate:flip={{ duration: 280 }}>
-                    <span class="name">{p.name} <small>{p.score}</small></span>
+                    <span class="name">{p.name} <small>{p.score}p</small></span>
                     <span class="pill {g?.status ?? 'thinking'}">
                         {#if g?.status === "correct"}
                             <CheckCircle2 size={13} />
-                            <span>Correct</span>
+                            <span>
+                                {g.rank ? `#${g.rank} ` : ""}+{g.pointsEarned}p
+                            </span>
                         {:else if g?.status === "locked"}
                             <Lock size={13} />
-                            <span>Locked in</span>
+                            <span>Locked</span>
                         {:else if g?.status === "skipped"}
                             <MinusCircle size={13} />
-                            <span>Skipped</span>
+                            <span>Skip</span>
                         {:else}
-                            <span>Listening</span>
+                            <span>...</span>
                         {/if}
                     </span>
                 </div>
@@ -384,21 +670,18 @@
         </div>
     {:else if phase === "revealing"}
         <div class="reveal" in:fade={{ duration: 200 }}>
+            {#if round.reveal?.winnerName}
+                <div class="winner-banner">
+                    <Zap size={14} />
+                    <span>{round.reveal.winnerName} +1000p</span>
+                </div>
+            {/if}
+
             {#if round.reveal?.albumArt}
-                <img
-                    src={round.reveal.albumArt}
-                    alt="Album cover"
-                    class="cover"
-                    referrerpolicy="no-referrer"
-                    in:scale={{ duration: 220, start: 0.92 }}
-                    onerror={(e) => {
-                        const fallback = round.reveal?.albumArtFallback;
-                        if (fallback && e.currentTarget.src !== fallback) {
-                            e.currentTarget.src = fallback;
-                        } else {
-                            e.currentTarget.style.display = "none";
-                        }
-                    }}
+                <AlbumCover
+                    src={round.reveal?.albumArt}
+                    fallback={round.reveal?.albumArtFallback}
+                    size={184}
                 />
             {/if}
             <h2>{round.reveal?.title}</h2>
@@ -410,12 +693,12 @@
                 rel="noopener noreferrer"
                 class="yt-link"
             >
-                <span>Open on YouTube</span>
+                <span>YouTube</span>
                 <ExternalLink size={13} />
             </a>
 
             <div class="status-list">
-                <h3>Leaderboard</h3>
+                <h3>Scores</h3>
                 {#each players as p, i (p.id)}
                     <div
                         class="player-row rank-{i + 1}"
@@ -431,7 +714,7 @@
                             </span>
                             {p.name}
                         </span>
-                        <strong class="pts">{p.score} pts</strong>
+                        <strong class="pts">{p.score}p</strong>
                     </div>
                 {/each}
             </div>
@@ -440,11 +723,12 @@
                 <button
                     class="btn primary"
                     onclick={() => {
+                        clearAllTimers();
                         stopAudio();
                         finishGame(roomCode);
                     }}
                 >
-                    <span>Finish Game</span>
+                    <span>Finish</span>
                 </button>
             {:else}
                 <button
@@ -454,9 +738,7 @@
                 >
                     <Play size={18} fill="currentColor" />
                     <span>
-                        {isLoadingTrack
-                            ? "Loading..."
-                            : `Start Round ${round.roundNumber + 1} / ${totalRounds}`}
+                        Next Song ({round.roundNumber + 1}/{totalRounds})
                     </span>
                 </button>
             {/if}
@@ -469,21 +751,34 @@
                 class="modal"
                 transition:scale={{ duration: 150, start: 0.96 }}
             >
-                <h3>Continue?</h3>
+                <h3>
+                    {pendingAction === "newSong" ? "New Song?" : "Continue?"}
+                </h3>
                 <p>
-                    {pendingPlayers.length === 1
-                        ? `${pendingPlayers[0].name} hasn't answered yet.`
-                        : `${pendingPlayers.length} players haven't answered yet.`}
+                    {#if pendingAction === "newSong"}
+                        Swap to a different song for this round? Current guesses
+                        will be cleared.
+                    {:else}
+                        {pendingPlayers.length === 1
+                            ? `${pendingPlayers[0].name} hasn't answered.`
+                            : `${pendingPlayers.length} players haven't answered.`}
+                    {/if}
                 </p>
                 <div class="modal-actions">
                     <button
                         class="btn secondary"
                         onclick={() => (pendingAction = null)}
                     >
-                        Wait
+                        {pendingAction === "newSong" ? "Cancel" : "Wait"}
                     </button>
                     <button class="btn primary" onclick={confirmPendingAction}>
-                        {pendingAction === "reveal" ? "Reveal" : "Continue"}
+                        {#if pendingAction === "newSong"}
+                            New Song
+                        {:else if pendingAction === "reveal"}
+                            Reveal
+                        {:else}
+                            Continue
+                        {/if}
                     </button>
                 </div>
             </div>
@@ -503,9 +798,41 @@
         z-index: 0;
     }
 
-    .card > :not(.reveal-glow) {
+    .card > :not(.reveal-glow):not(.loading-overlay) {
         position: relative;
         z-index: 1;
+    }
+
+    .loading-overlay {
+        position: absolute;
+        inset: 0;
+        background: rgba(7, 11, 20, 0.82);
+        backdrop-filter: blur(6px);
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 0.75rem;
+        z-index: 20;
+        border-radius: var(--radius);
+        color: var(--muted);
+        font-size: 0.9rem;
+        font-weight: 600;
+    }
+
+    .spinner {
+        color: var(--accent);
+        display: flex;
+        animation: spin 1s linear infinite;
+    }
+
+    @keyframes spin {
+        from {
+            transform: rotate(0deg);
+        }
+        to {
+            transform: rotate(360deg);
+        }
     }
 
     .volume-bar {
@@ -607,18 +934,41 @@
         border-radius: 999px;
         font-size: 0.82rem;
         font-weight: 700;
+        display: inline-flex;
+        align-items: center;
+        gap: 0.3rem;
     }
 
-    .controls {
+    .race-badge {
+        background: rgba(250, 204, 21, 0.14);
+        border-color: rgba(250, 204, 21, 0.35);
+        color: #facc15;
+    }
+
+    .winner-banner {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.4rem;
+        padding: 0.45rem 0.9rem;
+        border-radius: 999px;
+        background: rgba(34, 197, 94, 0.15);
+        border: 1px solid rgba(34, 197, 94, 0.35);
+        color: #4ade80;
+        font-size: 0.84rem;
+        font-weight: 700;
+    }
+
+    .controls,
+    .sub-controls {
         display: grid;
         grid-template-columns: 1fr 1fr;
         gap: 0.75rem;
     }
 
     .compact {
-        min-height: 36px;
-        padding: 0.35rem;
-        font-size: 0.85rem;
+        min-height: 42px;
+        padding: 0.5rem 0.75rem;
+        font-size: 0.86rem;
     }
 
     .status-list {
@@ -701,7 +1051,8 @@
         border-radius: 999px;
     }
 
-    .pill.thinking {
+    .pill.thinking,
+    .pill.wrong {
         background: var(--surface-2);
         color: var(--muted);
     }

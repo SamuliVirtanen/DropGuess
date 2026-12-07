@@ -27,7 +27,8 @@
     ROUND_OPTIONS,
     REGION_OPTIONS,
     GENRE_OPTIONS,
-    DECADE_OPTIONS,
+    FALLBACK_CATALOG,
+    loadSongCatalog,
     filterSongs,
   } from "./lib/songCatalog.js";
   import { stopAudio } from "./lib/audioPlayer.js";
@@ -42,9 +43,41 @@
       return id;
     })();
 
+  const DEFAULT_SETTINGS = {
+    totalRounds: 10,
+    gameMode: "classic",
+    raceRule: "ranked",
+    autoAdvance: false,
+    matchRule: "exact",
+    regions: ["finnish", "international"],
+    genres: ["pop", "rock", "hiphop", "electronic", "metal"],
+  };
+  const setAutoAdvance = (enabled) => applySetting({ autoAdvance: enabled });
+  const setMatchRule = (rule) => applySetting({ matchRule: rule });
+
+  function loadSavedSettings() {
+    try {
+      const raw = localStorage.getItem("dg_host_settings");
+      return raw
+        ? { ...DEFAULT_SETTINGS, ...JSON.parse(raw) }
+        : DEFAULT_SETTINGS;
+    } catch {
+      return DEFAULT_SETTINGS;
+    }
+  }
+
+  function saveSettingsLocally(nextSettings) {
+    try {
+      localStorage.setItem("dg_host_settings", JSON.stringify(nextSettings));
+    } catch {
+      // Ignore storage errors
+    }
+  }
+
   let role = $state(localStorage.getItem("dg_role") || null);
   let roomCode = $state(localStorage.getItem("dg_room") || "");
   let roomData = $state(null);
+  let catalog = $state(FALLBACK_CATALOG);
 
   let joinCodeInput = $state("");
   let playerNameInput = $state("");
@@ -53,6 +86,12 @@
   let isLoading = $state(false);
   let copied = $state(false);
   let showLeaveConfirm = $state(false);
+
+  $effect(() => {
+    loadSongCatalog().then((loaded) => {
+      catalog = loaded;
+    });
+  });
 
   let players = $derived(
     roomData?.players
@@ -70,13 +109,14 @@
   let settings = $derived(
     roomData?.meta?.settings ?? {
       totalRounds: 10,
+      gameMode: "classic",
+      raceRule: "ranked",
       regions: ["finnish", "international"],
       genres: ["pop", "rock", "hiphop", "electronic", "metal"],
-      decades: ["80s", "90s", "00s", "10s", "20s"],
     },
   );
 
-  let matchingSongCount = $derived(filterSongs(settings).length);
+  let matchingSongCount = $derived(filterSongs(settings, catalog).length);
 
   $effect(() => {
     if (!roomCode) {
@@ -117,7 +157,7 @@
     errorMsg = "";
     isLoading = true;
     try {
-      const code = await createRoom(myId);
+      const code = await createRoom(myId, loadSavedSettings());
       role = "host";
       roomCode = code;
     } catch (err) {
@@ -164,9 +204,15 @@
     hostNameInput = "";
   }
 
-  async function setRoundCount(count) {
-    await updateRoomSettings(roomCode, { totalRounds: count });
+  async function applySetting(partial) {
+    const merged = { ...settings, ...partial };
+    saveSettingsLocally(merged);
+    await updateRoomSettings(roomCode, partial);
   }
+
+  const setRoundCount = (count) => applySetting({ totalRounds: count });
+  const setGameMode = (mode) => applySetting({ gameMode: mode });
+  const setRaceRule = (rule) => applySetting({ raceRule: rule });
 
   async function toggleFilter(key, id) {
     const current = settings[key] ?? [];
@@ -176,9 +222,8 @@
     const next = exists
       ? current.filter((item) => item !== id)
       : [...current, id];
-    await updateRoomSettings(roomCode, { [key]: next });
+    await applySetting({ [key]: next });
   }
-
   async function handleStartGame() {
     if (!roomCode) return;
     await startGame(roomCode);
@@ -277,6 +322,15 @@
         <span>Create Room (Host)</span>
       </button>
     </section>
+  {:else if !roomData}
+    <section class="card loader-card" in:fade={{ duration: 120 }}>
+      <div class="spinner">
+        <Disc3 size={34} />
+      </div>
+      <p class="loader-text">
+        Connecting to room <strong>{roomCode}</strong>...
+      </p>
+    </section>
   {:else if gameStatus === "lobby"}
     <section class="card" in:fade={{ duration: 150 }}>
       <div class="room-banner">
@@ -328,6 +382,104 @@
           </div>
 
           <div class="setting-group">
+            <span class="setting-label">Game Mode</span>
+            <div class="chip-row two-col">
+              <button
+                type="button"
+                class="chip"
+                class:selected={(settings.gameMode ?? "classic") === "classic"}
+                onclick={() => setGameMode("classic")}
+              >
+                Classic (1s–30s)
+              </button>
+              <button
+                type="button"
+                class="chip"
+                class:selected={settings.gameMode === "race"}
+                onclick={() => setGameMode("race")}
+              >
+                Speed Race (30s)
+              </button>
+            </div>
+          </div>
+
+          <div class="setting-group">
+            <span class="setting-label">Auto-Play</span>
+            <div class="chip-row two-col">
+              <button
+                type="button"
+                class="chip"
+                class:selected={!settings.autoAdvance}
+                onclick={() => setAutoAdvance(false)}
+              >
+                Manual
+              </button>
+              <button
+                type="button"
+                class="chip"
+                class:selected={Boolean(settings.autoAdvance)}
+                onclick={() => setAutoAdvance(true)}
+              >
+                Auto
+              </button>
+            </div>
+          </div>
+
+          <div class="setting-group">
+            <span class="setting-label">Match Rule</span>
+            <div class="chip-row three-col">
+              <button
+                type="button"
+                class="chip"
+                class:selected={(settings.matchRule ?? "exact") === "exact"}
+                onclick={() => setMatchRule("exact")}
+              >
+                Exact
+              </button>
+              <button
+                type="button"
+                class="chip"
+                class:selected={settings.matchRule === "song"}
+                onclick={() => setMatchRule("song")}
+              >
+                Song
+              </button>
+              <button
+                type="button"
+                class="chip"
+                class:selected={settings.matchRule === "artist"}
+                onclick={() => setMatchRule("artist")}
+              >
+                Artist
+              </button>
+            </div>
+          </div>
+
+          {#if settings.gameMode === "race"}
+            <div class="setting-group">
+              <span class="setting-label">Speed Race Rule</span>
+              <div class="chip-row two-col">
+                <button
+                  type="button"
+                  class="chip"
+                  class:selected={(settings.raceRule ?? "ranked") === "ranked"}
+                  onclick={() => setRaceRule("ranked")}
+                >
+                  Order of Finish
+                </button>
+                <button
+                  type="button"
+                  class="chip"
+                  class:selected={settings.raceRule === "first"}
+                  onclick={() => setRaceRule("first")}
+                >
+                  First Wins
+                </button>
+              </div>
+            </div>
+          {/if}
+
+          <div class="setting-group">
             <span class="setting-label">Songs</span>
             <div class="chip-row rounds">
               {#each ROUND_OPTIONS as count}
@@ -368,22 +520,6 @@
                   class="chip"
                   class:selected={settings.genres?.includes(opt.id)}
                   onclick={() => toggleFilter("genres", opt.id)}
-                >
-                  {opt.label}
-                </button>
-              {/each}
-            </div>
-          </div>
-
-          <div class="setting-group">
-            <span class="setting-label">Decades</span>
-            <div class="chip-row">
-              {#each DECADE_OPTIONS as opt}
-                <button
-                  type="button"
-                  class="chip"
-                  class:selected={settings.decades?.includes(opt.id)}
-                  onclick={() => toggleFilter("decades", opt.id)}
                 >
                   {opt.label}
                 </button>
@@ -759,6 +895,11 @@
     grid-template-columns: repeat(4, 1fr);
   }
 
+  .chip-row.two-col {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+  }
+
   .chip {
     padding: 0.45rem 0.75rem;
     border-radius: 10px;
@@ -897,5 +1038,43 @@
     grid-template-columns: 1fr 1fr;
     gap: 0.75rem;
     margin-top: 0.5rem;
+  }
+  .loader-card {
+    align-items: center;
+    justify-content: center;
+    padding: 3rem 1.5rem;
+    gap: 1rem;
+    text-align: center;
+  }
+
+  .spinner {
+    color: var(--accent);
+    display: flex;
+    animation: spin 1.1s linear infinite;
+  }
+
+  .loader-text {
+    margin: 0;
+    color: var(--muted);
+    font-size: 0.92rem;
+  }
+
+  .loader-text strong {
+    color: var(--text);
+    letter-spacing: 0.08em;
+  }
+
+  @keyframes spin {
+    from {
+      transform: rotate(0deg);
+    }
+    to {
+      transform: rotate(360deg);
+    }
+  }
+
+  .chip-row.three-col {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
   }
 </style>

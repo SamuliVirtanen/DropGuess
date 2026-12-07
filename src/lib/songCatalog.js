@@ -15,66 +15,55 @@ export const GENRE_OPTIONS = [
     { id: 'metal', label: 'Metal' }
 ];
 
-export const DECADE_OPTIONS = [
-    { id: '80s', label: '80s' },
-    { id: '90s', label: '90s' },
-    { id: '00s', label: '00s' },
-    { id: '10s', label: '10s' },
-    { id: '20s', label: '20s' }
+export const FALLBACK_CATALOG = [
+    { query: 'Eppu Normaali Tahroja paperilla', region: 'finnish', genre: 'rock' },
+    { query: 'Darude Sandstorm', region: 'finnish', genre: 'electronic' },
+    { query: 'PMMP Rusketusraidat', region: 'finnish', genre: 'pop' },
+    { query: 'Nightwish Nemo', region: 'finnish', genre: 'metal' },
+    { query: 'JVG Tarkenee', region: 'finnish', genre: 'hiphop' },
+    { query: 'a-ha Take On Me', region: 'international', genre: 'pop' },
+    { query: 'Nirvana Smells Like Teen Spirit', region: 'international', genre: 'rock' },
+    { query: 'Eminem Lose Yourself', region: 'international', genre: 'hiphop' },
+    { query: 'Daft Punk Get Lucky', region: 'international', genre: 'electronic' },
+    { query: 'Metallica Enter Sandman', region: 'international', genre: 'metal' }
 ];
 
-export const SONG_CATALOG = [
-    // Finnish
-    { query: 'Eppu Normaali Tahroja paperilla', region: 'finnish', genre: 'rock', decade: '90s' },
-    { query: 'Dingo Autiotalo', region: 'finnish', genre: 'rock', decade: '80s' },
-    { query: 'Leevi and the Leavings Pohjois-Karjala', region: 'finnish', genre: 'rock', decade: '80s' },
-    { query: 'Darude Sandstorm', region: 'finnish', genre: 'electronic', decade: '90s' },
-    { query: 'Bomfunk MCs Freestyler', region: 'finnish', genre: 'electronic', decade: '90s' },
-    { query: 'PMMP Rusketusraidat', region: 'finnish', genre: 'pop', decade: '00s' },
-    { query: 'Nightwish Nemo', region: 'finnish', genre: 'metal', decade: '00s' },
-    { query: 'HIM Join Me in Death', region: 'finnish', genre: 'rock', decade: '90s' },
-    { query: 'Lordi Hard Rock Hallelujah', region: 'finnish', genre: 'metal', decade: '00s' },
-    { query: 'Cheek Timantit on ikuisia', region: 'finnish', genre: 'hiphop', decade: '10s' },
-    { query: 'JVG Tarkenee', region: 'finnish', genre: 'hiphop', decade: '10s' },
-    { query: 'JVG Ikuinen vappu', region: 'finnish', genre: 'hiphop', decade: '10s' },
-    { query: 'Haloo Helsinki! Maailman toisella puolen', region: 'finnish', genre: 'rock', decade: '10s' },
-    { query: 'Behm Hei rakas', region: 'finnish', genre: 'pop', decade: '20s' },
-    { query: 'Käärijä Cha Cha Cha', region: 'finnish', genre: 'electronic', decade: '20s' },
-    { query: 'Mirella Timanttei', region: 'finnish', genre: 'pop', decade: '20s' },
+let cachedCatalog = null;
 
-    // International
-    { query: 'a-ha Take On Me', region: 'international', genre: 'pop', decade: '80s' },
-    { query: 'Michael Jackson Billie Jean', region: 'international', genre: 'pop', decade: '80s' },
-    { query: 'Bon Jovi Livin on a Prayer', region: 'international', genre: 'rock', decade: '80s' },
-    { query: 'Metallica Enter Sandman', region: 'international', genre: 'metal', decade: '90s' },
-    { query: 'Nirvana Smells Like Teen Spirit', region: 'international', genre: 'rock', decade: '90s' },
-    { query: 'Coolio Gangstas Paradise', region: 'international', genre: 'hiphop', decade: '90s' },
-    { query: 'Eiffel 65 Blue Da Ba Dee', region: 'international', genre: 'electronic', decade: '90s' },
-    { query: 'Eminem Lose Yourself', region: 'international', genre: 'hiphop', decade: '00s' },
-    { query: 'Linkin Park In the End', region: 'international', genre: 'rock', decade: '00s' },
-    { query: 'System of a Down Chop Suey', region: 'international', genre: 'metal', decade: '00s' },
-    { query: 'Lady Gaga Poker Face', region: 'international', genre: 'pop', decade: '00s' },
-    { query: 'Daft Punk Get Lucky', region: 'international', genre: 'electronic', decade: '10s' },
-    { query: 'Avicii Wake Me Up', region: 'international', genre: 'electronic', decade: '10s' },
-    { query: 'Kendrick Lamar HUMBLE', region: 'international', genre: 'hiphop', decade: '10s' },
-    { query: 'The Weeknd Blinding Lights', region: 'international', genre: 'pop', decade: '20s' },
-    { query: 'Dua Lipa Levitating', region: 'international', genre: 'pop', decade: '20s' }
-];
+export async function loadSongCatalog() {
+    if (cachedCatalog) return cachedCatalog;
 
-export function filterSongs(settings) {
-    if (!settings) return SONG_CATALOG;
+    try {
+        const res = await fetch('./songs.json');
+        if (res.ok) {
+            const data = await res.json();
+            if (Array.isArray(data) && data.length > 0) {
+                cachedCatalog = data.map((s) => ({
+                    query: s.q,
+                    region: s.r,
+                    genre: s.g
+                }));
+                return cachedCatalog;
+            }
+        }
+    } catch {
+        // Fall back to starter catalog if songs.json isn't available
+    }
+
+    cachedCatalog = FALLBACK_CATALOG;
+    return cachedCatalog;
+}
+
+export function filterSongs(settings, catalog = cachedCatalog || FALLBACK_CATALOG) {
+    if (!settings) return catalog;
 
     const regions = settings.regions ?? ['finnish', 'international'];
     const genres = settings.genres ?? [];
-    const decades = settings.decades ?? [];
 
-    const matched = SONG_CATALOG.filter(
-        (s) =>
-            regions.includes(s.region) &&
-            genres.includes(s.genre) &&
-            decades.includes(s.decade)
+    const matched = catalog.filter(
+        (s) => regions.includes(s.region) && genres.includes(s.genre)
     );
 
     if (matched.length > 0) return matched;
-    return SONG_CATALOG.filter((s) => regions.includes(s.region));
+    return catalog.filter((s) => regions.includes(s.region));
 }
