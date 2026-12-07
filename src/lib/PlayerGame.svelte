@@ -26,6 +26,7 @@
     let isSearching = $state(false);
     let showSkipConfirm = $state(false);
     let debounceTimer;
+    let activeController = null;
 
     // Guard against accidental taps while scrolling suggestions on mobile
     let touchStartY = 0;
@@ -56,8 +57,11 @@
         const roundSnippetKey = `${round?.roundNumber ?? 0}-${snippetIndex}`;
         if (roundSnippetKey !== lastRoundKey) {
             lastRoundKey = roundSnippetKey;
+            clearTimeout(debounceTimer);
+            activeController?.abort();
             searchQuery = "";
             suggestions = [];
+            isSearching = false;
             showSkipConfirm = false;
         }
     });
@@ -65,20 +69,32 @@
     function handleSearchInput(e) {
         searchQuery = e.target.value;
         clearTimeout(debounceTimer);
+        activeController?.abort();
 
-        if (searchQuery.trim().length < 2) {
+        if (searchQuery.trim().length < 4) {
             suggestions = [];
+            isSearching = false;
             return;
         }
 
         debounceTimer = setTimeout(async () => {
+            const controller = new AbortController();
+            activeController = controller;
             isSearching = true;
             try {
-                suggestions = await searchSongs(searchQuery, 15);
-            } catch {
-                suggestions = [];
+                suggestions = await searchSongs(
+                    searchQuery,
+                    10,
+                    controller.signal,
+                );
+            } catch (err) {
+                if (err?.name !== "AbortError") {
+                    suggestions = [];
+                }
             } finally {
-                isSearching = false;
+                if (activeController === controller) {
+                    isSearching = false;
+                }
             }
         }, 300);
     }
@@ -100,8 +116,11 @@
             touchMoved = false;
             return;
         }
+        clearTimeout(debounceTimer);
+        activeController?.abort();
         searchQuery = "";
         suggestions = [];
+        isSearching = false;
         showSkipConfirm = false;
         await submitGuess(roomCode, myId, {
             snippetIndex,
@@ -112,9 +131,12 @@
     }
 
     async function confirmSkip() {
+        clearTimeout(debounceTimer);
+        activeController?.abort();
         showSkipConfirm = false;
         searchQuery = "";
         suggestions = [];
+        isSearching = false;
         await submitSkip(roomCode, myId, snippetIndex);
     }
 </script>
