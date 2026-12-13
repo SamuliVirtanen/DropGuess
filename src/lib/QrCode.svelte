@@ -1,6 +1,7 @@
 <script>
     import QRCode from "qrcode";
     import { Copy, Check } from "lucide-svelte";
+    import { hapticConfirm } from "./haptics.js";
 
     let { roomCode, size = 148 } = $props();
 
@@ -39,6 +40,7 @@
         if (!joinUrl) return;
         try {
             await navigator.clipboard.writeText(joinUrl);
+            hapticConfirm();
             copied = true;
             setTimeout(() => {
                 copied = false;

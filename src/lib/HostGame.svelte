@@ -17,6 +17,7 @@
         Lock,
         MinusCircle,
         Zap,
+        ListChecks,
         Shuffle,
         Disc3,
     } from "lucide-svelte";
@@ -36,8 +37,18 @@
         finishGame,
         updateGuess,
     } from "./roomService.js";
-    import { loadSongCatalog, filterSongs } from "./songCatalog.js";
+    import {
+        FALLBACK_CATALOG,
+        loadSongCatalog,
+        filterSongs,
+    } from "./songCatalog.js";
     import { enableWakeLock } from "./wakeAndAudio.js";
+    import {
+        hapticTap,
+        hapticSelect,
+        hapticConfirm,
+        hapticError,
+    } from "./haptics.js";
     import SnippetProgress from "./SnippetProgress.svelte";
     import AlbumCover from "./AlbumCover.svelte";
 
@@ -108,6 +119,9 @@
     let guesses = $derived(roomData?.guesses ?? {});
     let totalRounds = $derived(roomData?.meta?.settings?.totalRounds ?? 10);
     let gameMode = $derived(roomData?.meta?.settings?.gameMode ?? "classic");
+    let choiceCount = $derived(
+        Math.min(16, Math.max(4, roomData?.meta?.settings?.choiceCount ?? 4)),
+    );
     let raceRule = $derived(roomData?.meta?.settings?.raceRule ?? "ranked");
     let autoAdvance = $derived(Boolean(roomData?.meta?.settings?.autoAdvance));
     let matchRule = $derived(roomData?.meta?.settings?.matchRule ?? "exact");
@@ -142,12 +156,86 @@
     );
 
     function dismissIosTip() {
+        hapticTap();
         showIosAudioTip = false;
         try {
             localStorage.setItem("dg_hide_ios_tip", "1");
         } catch {
             // Ignore storage errors
         }
+    }
+
+    function parseCatalogSong(item) {
+        if (item?.title && item?.artist) {
+            return {
+                title: String(item.title).trim(),
+                artist: String(item.artist).trim(),
+            };
+        }
+        const raw = String(item?.query || "").trim();
+        const parts = raw.split(/\s[-–—]\s/);
+        if (parts.length > 1) {
+            return {
+                artist: parts[0].trim(),
+                title: parts.slice(1).join(" - ").trim(),
+            };
+        }
+        return { title: raw, artist: "" };
+    }
+
+    function shuffleArray(list) {
+        const arr = [...list];
+        for (let i = arr.length - 1; i > 0; i--) {
+            const j = Math.floor(Math.random() * (i + 1));
+            [arr[i], arr[j]] = [arr[j], arr[i]];
+        }
+        return arr;
+    }
+
+    function buildMultipleChoiceOptions(
+        track,
+        filteredPool,
+        fullCatalog,
+        count,
+    ) {
+        const correctTitleNorm = norm(track.title);
+        const seenTitles = new Set([correctTitleNorm]);
+
+        const options = [
+            {
+                id: "correct",
+                trackId: track.trackId,
+                title: track.title,
+                artist: track.artist,
+            },
+        ];
+
+        const sources = [
+            shuffleArray(filteredPool),
+            shuffleArray(fullCatalog),
+            shuffleArray(FALLBACK_CATALOG),
+        ];
+
+        for (const source of sources) {
+            for (const entry of source) {
+                if (options.length >= count) break;
+                const parsed = parseCatalogSong(entry);
+                const titleKey = norm(parsed.title);
+                if (!parsed.title || !titleKey || seenTitles.has(titleKey)) {
+                    continue;
+                }
+                seenTitles.add(titleKey);
+                options.push({
+                    id: `opt_${options.length}_${Math.random().toString(36).slice(2, 6)}`,
+                    trackId: null,
+                    title: parsed.title,
+                    artist: parsed.artist,
+                });
+            }
+            if (options.length >= count) break;
+        }
+
+        return shuffleArray(options);
     }
 
     function loadPlayerStats() {
@@ -187,7 +275,7 @@
                 entry.bestStreak = Math.max(entry.bestStreak, entry.streak);
 
                 if (
-                    gameMode === "classic" &&
+                    (gameMode === "classic" || gameMode === "multipleChoice") &&
                     typeof g.snippetIndex === "number"
                 ) {
                     if (
@@ -240,7 +328,7 @@
             if (!s) continue;
 
             if (
-                gameMode === "classic" &&
+                (gameMode === "classic" || gameMode === "multipleChoice") &&
                 s.bestSnippet !== null &&
                 s.bestSnippet < fastestValue
             ) {
@@ -286,7 +374,6 @@
             badges[closePlayerId] = `Close Call (${topPartial})`;
         }
 
-        // Fill in clean accuracy summary for remaining players with at least 1 correct
         for (const p of players) {
             const s = stats[p.id];
             if (!badges[p.id] && s?.correct > 0) {
@@ -404,12 +491,15 @@
         }
     });
 
-    // Auto-Play: Classic (auto-advance when all act) & Speed Race (auto-reveal when all finish)
+    // Auto-Play: Classic / Multiple Choice (auto-advance when all act) & Speed Race (auto-reveal when all finish)
     $effect(() => {
         if (!autoAdvance || phase !== "guessing" || !round || isLoadingTrack)
             return;
 
-        if (gameMode === "classic" && allActed) {
+        if (
+            (gameMode === "classic" || gameMode === "multipleChoice") &&
+            allActed
+        ) {
             clearTimeout(autoReplayTimer);
             clearTimeout(autoAdvanceTimer);
             autoAdvanceTimer = setTimeout(() => {
@@ -455,10 +545,10 @@
         clipTimer = setTimeout(() => {
             isPlayingClip = false;
 
-            // Classic Auto-Play: replay current snippet after 5s of silence
+            // Auto-Play: replay current snippet after 5s of silence
             if (
                 autoAdvance &&
-                gameMode === "classic" &&
+                (gameMode === "classic" || gameMode === "multipleChoice") &&
                 phase === "guessing" &&
                 !allActed
             ) {
@@ -524,7 +614,9 @@
 
     function isGuessCorrect(guess, track) {
         if (!guess || !track) return false;
+        if (guess.choiceId === "correct") return true;
         if (guess.trackId === track.trackId) return true;
+        if (gameMode === "multipleChoice") return isExactMatch(guess, track);
         if (matchRule === "song") return isTitleMatch(guess, track);
         if (matchRule === "artist") return isArtistMatch(guess, track);
         return isExactMatch(guess, track);
@@ -536,6 +628,7 @@
             return;
         }
         if (pendingPlayers.length > 0) {
+            hapticTap();
             pendingAction = "next";
             return;
         }
@@ -544,6 +637,7 @@
 
     function requestReveal() {
         if (pendingPlayers.length > 0) {
+            hapticTap();
             pendingAction = "reveal";
             return;
         }
@@ -604,7 +698,19 @@
             await loadTrack(currentTrack.previewUrl);
             loadedUrl = currentTrack.previewUrl;
 
-            await startRound(roomCode, targetRoundNum);
+            const extraRoundData =
+                gameMode === "multipleChoice"
+                    ? {
+                          choices: buildMultipleChoiceOptions(
+                              currentTrack,
+                              filtered,
+                              catalog,
+                              choiceCount,
+                          ),
+                      }
+                    : {};
+
+            await startRound(roomCode, targetRoundNum, extraRoundData);
 
             if (gameMode === "race") {
                 playSnippet(30, true);
@@ -615,6 +721,7 @@
             }
         } catch (err) {
             console.error("Failed to load round:", err);
+            hapticError();
             loadError =
                 err?.message || "Could not load song preview. Tap Try Again.";
         } finally {
@@ -623,16 +730,19 @@
     }
 
     async function handleNextRound() {
+        hapticSelect();
         const nextRoundNum = (round?.roundNumber ?? 0) + 1;
         await loadAndStartRound(nextRoundNum);
     }
 
     async function handleNewSongSameRound() {
+        hapticSelect();
         const currentRoundNum = round?.roundNumber ?? 1;
         await loadAndStartRound(currentRoundNum);
     }
 
     async function handleReplay() {
+        hapticSelect();
         enableWakeLock();
         if (await ensureAudioLoaded()) {
             await triggerReplay(roomCode);
@@ -647,6 +757,7 @@
     }
 
     async function handleNextSnippet() {
+        hapticSelect();
         enableWakeLock();
         clearTimeout(autoReplayTimer);
         clearTimeout(autoAdvanceTimer);
@@ -686,6 +797,7 @@
 
     async function handleReveal(firstWinnerId = null) {
         if (!currentTrack) return;
+        hapticSelect();
         clearAllTimers();
         isPlayingClip = false;
 
@@ -712,11 +824,14 @@
                 outcome = "correct";
             } else if (g?.status === "skipped") {
                 outcome = "skipped";
-            } else if (gameMode === "classic" && g?.status === "locked") {
+            } else if (
+                (gameMode === "classic" || gameMode === "multipleChoice") &&
+                g?.status === "locked"
+            ) {
                 if (isGuessCorrect(g, currentTrack)) {
                     earned = POINTS[snippetIndex];
                     outcome = "correct";
-                } else if (matchRule === "exact") {
+                } else if (gameMode === "classic" && matchRule === "exact") {
                     if (isTitleMatch(g, currentTrack)) {
                         earned = Math.round(POINTS[snippetIndex] * 0.5);
                         outcome = "partial";
@@ -771,6 +886,7 @@
     }
 
     async function handleFinishGame() {
+        hapticConfirm();
         clearAllTimers();
         stopAudio();
         const highlights = buildEndHighlights();
@@ -842,7 +958,10 @@
             <button
                 type="button"
                 class="btn primary compact"
-                onclick={() => loadAndStartRound(failedRoundNum)}
+                onclick={() => {
+                    hapticSelect();
+                    loadAndStartRound(failedRoundNum);
+                }}
                 disabled={isLoadingTrack}
             >
                 <RotateCcw size={14} />
@@ -875,17 +994,27 @@
                     </span>
                 {/if}
             </div>
-            {#if gameMode === "race"}
-                <span class="badge race-badge">
-                    <Zap size={12} />
-                    <span>{raceRule === "first" ? "First Wins" : "Race"}</span>
-                </span>
-            {:else}
-                <span class="badge">{POINTS[snippetIndex]}p</span>
-            {/if}
+            <div class="header-badges">
+                {#if gameMode === "race"}
+                    <span class="badge race-badge">
+                        <Zap size={12} />
+                        <span>
+                            {raceRule === "first" ? "First Wins" : "Race"}
+                        </span>
+                    </span>
+                {:else}
+                    {#if gameMode === "multipleChoice"}
+                        <span class="badge choice-badge">
+                            <ListChecks size={12} />
+                            <span>{round.choices?.length ?? choiceCount}</span>
+                        </span>
+                    {/if}
+                    <span class="badge">{POINTS[snippetIndex]}p</span>
+                {/if}
+            </div>
         </div>
 
-        {#if gameMode === "classic"}
+        {#if gameMode === "classic" || gameMode === "multipleChoice"}
             <SnippetProgress
                 breakpoints={BREAKPOINTS}
                 {snippetIndex}
@@ -927,7 +1056,10 @@
                 </button>
                 <button
                     class="btn secondary compact"
-                    onclick={() => (pendingAction = "newSong")}
+                    onclick={() => {
+                        hapticTap();
+                        pendingAction = "newSong";
+                    }}
                     disabled={isLoadingTrack}
                 >
                     <Shuffle size={15} />
@@ -969,7 +1101,10 @@
 
             <button
                 class="btn secondary compact"
-                onclick={() => (pendingAction = "newSong")}
+                onclick={() => {
+                    hapticTap();
+                    pendingAction = "newSong";
+                }}
                 disabled={isLoadingTrack}
             >
                 <Shuffle size={15} />
@@ -1029,6 +1164,7 @@
                 target="_blank"
                 rel="noopener noreferrer"
                 class="yt-link"
+                onclick={() => hapticTap()}
             >
                 <span>YouTube</span>
                 <ExternalLink size={13} />
@@ -1133,7 +1269,10 @@
                 <div class="modal-actions">
                     <button
                         class="btn secondary"
-                        onclick={() => (pendingAction = null)}
+                        onclick={() => {
+                            hapticTap();
+                            pendingAction = null;
+                        }}
                     >
                         {pendingAction === "newSong" ? "Cancel" : "Wait"}
                     </button>
@@ -1303,6 +1442,12 @@
         gap: 0.6rem;
     }
 
+    .header-badges {
+        display: flex;
+        align-items: center;
+        gap: 0.4rem;
+    }
+
     .round-label {
         font-size: 0.92rem;
         font-weight: 700;
@@ -1358,6 +1503,12 @@
         background: rgba(250, 204, 21, 0.14);
         border-color: rgba(250, 204, 21, 0.35);
         color: #facc15;
+    }
+
+    .choice-badge {
+        background: rgba(168, 85, 247, 0.15);
+        border-color: rgba(168, 85, 247, 0.35);
+        color: #c084fc;
     }
 
     .race-timer {

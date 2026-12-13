@@ -8,7 +8,6 @@
     Users,
     Play,
     Plus,
-    SlidersHorizontal,
     Crown,
     RotateCcw,
     X,
@@ -27,9 +26,6 @@
     resetToLobby,
   } from "./lib/roomService.js";
   import {
-    ROUND_OPTIONS,
-    REGION_OPTIONS,
-    GENRE_OPTIONS,
     FALLBACK_CATALOG,
     loadSongCatalog,
     filterSongs,
@@ -42,8 +38,16 @@
     clearActiveSession,
   } from "./lib/sessionStorage.js";
   import { enableWakeLock, disableWakeLock } from "./lib/wakeAndAudio.js";
+  import {
+    hapticTap,
+    hapticSelect,
+    hapticConfirm,
+    hapticWarning,
+    hapticError,
+  } from "./lib/haptics.js";
   import HostGame from "./lib/HostGame.svelte";
   import PlayerGame from "./lib/PlayerGame.svelte";
+  import HostSettings from "./lib/HostSettings.svelte";
   import QrCode from "./lib/QrCode.svelte";
 
   function portal(node) {
@@ -70,14 +74,13 @@
   const DEFAULT_SETTINGS = {
     totalRounds: 10,
     gameMode: "classic",
+    choiceCount: 4,
     raceRule: "ranked",
     autoAdvance: false,
     matchRule: "exact",
     regions: ["finnish", "international"],
     genres: ["pop", "rock", "hiphop", "electronic", "metal"],
   };
-  const setAutoAdvance = (enabled) => applySetting({ autoAdvance: enabled });
-  const setMatchRule = (rule) => applySetting({ matchRule: rule });
 
   function loadSavedSettings() {
     try {
@@ -182,15 +185,7 @@
     role === "host" && Boolean(roomData?.players?.[myId]),
   );
 
-  let settings = $derived(
-    roomData?.meta?.settings ?? {
-      totalRounds: 10,
-      gameMode: "classic",
-      raceRule: "ranked",
-      regions: ["finnish", "international"],
-      genres: ["pop", "rock", "hiphop", "electronic", "metal"],
-    },
-  );
+  let settings = $derived(roomData?.meta?.settings ?? DEFAULT_SETTINGS);
 
   let matchingSongCount = $derived(filterSongs(settings, catalog).length);
 
@@ -246,13 +241,16 @@
 
   async function handleHostRoom() {
     errorMsg = "";
+    hapticSelect();
     isLoading = true;
     try {
       const code = await createRoom(myId, loadSavedSettings());
       role = "host";
       roomCode = code;
+      hapticConfirm();
     } catch (err) {
       errorMsg = "Could not create room.";
+      hapticError();
       console.error(err);
     } finally {
       isLoading = false;
@@ -268,13 +266,16 @@
 
     if (cleanCode.length !== 4) {
       errorMsg = "Enter a 4-letter room code.";
+      hapticError();
       return;
     }
     if (!cleanName) {
       errorMsg = "Enter your name.";
+      hapticError();
       return;
     }
 
+    hapticSelect();
     isLoading = true;
     try {
       const joinedCode = await joinRoom(cleanCode, myId, cleanName);
@@ -282,8 +283,10 @@
       hostNameInput = cleanName;
       role = "player";
       roomCode = joinedCode;
+      hapticConfirm();
     } catch (err) {
       errorMsg = err.message || "Could not join room.";
+      hapticError();
     } finally {
       isLoading = false;
     }
@@ -292,7 +295,10 @@
   async function handleHostJoinAsPlayer(e) {
     e.preventDefault();
     const cleanName = hostNameInput.trim();
-    if (!cleanName) return;
+    if (!cleanName) {
+      hapticError();
+      return;
+    }
     await joinRoom(roomCode, myId, cleanName);
     localStorage.setItem("dg_player_name", cleanName);
     playerNameInput = cleanName;
@@ -303,10 +309,12 @@
       playerName: cleanName,
     });
     hostNameInput = "";
+    hapticConfirm();
   }
 
   async function handleKickPlayer(targetId) {
     if (role !== "host" || !roomCode || targetId === myId) return;
+    hapticWarning();
     await kickPlayer(roomCode, targetId).catch(() => {});
   }
 
@@ -316,27 +324,14 @@
     await updateRoomSettings(roomCode, partial);
   }
 
-  const setRoundCount = (count) => applySetting({ totalRounds: count });
-  const setGameMode = (mode) => applySetting({ gameMode: mode });
-  const setRaceRule = (rule) => applySetting({ raceRule: rule });
-
-  async function toggleFilter(key, id) {
-    const current = settings[key] ?? [];
-    const exists = current.includes(id);
-    if (exists && current.length === 1) return;
-
-    const next = exists
-      ? current.filter((item) => item !== id)
-      : [...current, id];
-    await applySetting({ [key]: next });
-  }
-
   async function handleStartGame() {
     if (!roomCode) return;
+    hapticConfirm();
     await startGame(roomCode);
   }
 
   async function handlePlayAgain() {
+    hapticSelect();
     stopAudio();
     localStorage.removeItem(`dg_stats_${roomCode}`);
     await resetToLobby(roomCode, roomData?.players ?? {});
@@ -344,6 +339,7 @@
 
   function copyCode() {
     navigator.clipboard?.writeText(roomCode);
+    hapticConfirm();
     copied = true;
     setTimeout(() => (copied = false), 1500);
   }
@@ -365,6 +361,7 @@
   }
 
   async function confirmLeaveRoom() {
+    hapticWarning();
     const currentCode = roomCode;
     const currentRole = role;
     clearLocalSession();
@@ -389,7 +386,13 @@
       <h1>Drop<span>Guess</span></h1>
     </div>
     {#if roomCode}
-      <button class="leave-pill" onclick={() => (showLeaveConfirm = true)}>
+      <button
+        class="leave-pill"
+        onclick={() => {
+          hapticTap();
+          showLeaveConfirm = true;
+        }}
+      >
         <LogOut size={14} />
         <span>{roomCode}</span>
       </button>
@@ -498,160 +501,11 @@
       </div>
 
       {#if role === "host"}
-        <div class="settings-box">
-          <div class="section-title">
-            <SlidersHorizontal size={14} />
-            <h3>Game Settings</h3>
-          </div>
-
-          <div class="setting-group">
-            <span class="setting-label">Game Mode</span>
-            <div class="chip-row two-col">
-              <button
-                type="button"
-                class="chip"
-                class:selected={(settings.gameMode ?? "classic") === "classic"}
-                onclick={() => setGameMode("classic")}
-              >
-                Classic (1s–30s)
-              </button>
-              <button
-                type="button"
-                class="chip"
-                class:selected={settings.gameMode === "race"}
-                onclick={() => setGameMode("race")}
-              >
-                Speed Race (30s)
-              </button>
-            </div>
-          </div>
-
-          <div class="setting-group">
-            <span class="setting-label">Auto-Play</span>
-            <div class="chip-row two-col">
-              <button
-                type="button"
-                class="chip"
-                class:selected={!settings.autoAdvance}
-                onclick={() => setAutoAdvance(false)}
-              >
-                Manual
-              </button>
-              <button
-                type="button"
-                class="chip"
-                class:selected={Boolean(settings.autoAdvance)}
-                onclick={() => setAutoAdvance(true)}
-              >
-                Auto
-              </button>
-            </div>
-          </div>
-
-          <div class="setting-group">
-            <span class="setting-label">Match Rule</span>
-            <div class="chip-row three-col">
-              <button
-                type="button"
-                class="chip"
-                class:selected={(settings.matchRule ?? "exact") === "exact"}
-                onclick={() => setMatchRule("exact")}
-              >
-                Exact
-              </button>
-              <button
-                type="button"
-                class="chip"
-                class:selected={settings.matchRule === "song"}
-                onclick={() => setMatchRule("song")}
-              >
-                Song
-              </button>
-              <button
-                type="button"
-                class="chip"
-                class:selected={settings.matchRule === "artist"}
-                onclick={() => setMatchRule("artist")}
-              >
-                Artist
-              </button>
-            </div>
-          </div>
-
-          {#if settings.gameMode === "race"}
-            <div class="setting-group">
-              <span class="setting-label">Speed Race Rule</span>
-              <div class="chip-row two-col">
-                <button
-                  type="button"
-                  class="chip"
-                  class:selected={(settings.raceRule ?? "ranked") === "ranked"}
-                  onclick={() => setRaceRule("ranked")}
-                >
-                  Order of Finish
-                </button>
-                <button
-                  type="button"
-                  class="chip"
-                  class:selected={settings.raceRule === "first"}
-                  onclick={() => setRaceRule("first")}
-                >
-                  First Wins
-                </button>
-              </div>
-            </div>
-          {/if}
-
-          <div class="setting-group">
-            <span class="setting-label">Songs</span>
-            <div class="chip-row rounds">
-              {#each ROUND_OPTIONS as count}
-                <button
-                  type="button"
-                  class="chip"
-                  class:selected={settings.totalRounds === count}
-                  onclick={() => setRoundCount(count)}
-                >
-                  {count}
-                </button>
-              {/each}
-            </div>
-          </div>
-
-          <div class="setting-group">
-            <span class="setting-label">Region</span>
-            <div class="chip-row">
-              {#each REGION_OPTIONS as opt}
-                <button
-                  type="button"
-                  class="chip"
-                  class:selected={settings.regions?.includes(opt.id)}
-                  onclick={() => toggleFilter("regions", opt.id)}
-                >
-                  {opt.label}
-                </button>
-              {/each}
-            </div>
-          </div>
-
-          <div class="setting-group">
-            <span class="setting-label">Genres</span>
-            <div class="chip-row">
-              {#each GENRE_OPTIONS as opt}
-                <button
-                  type="button"
-                  class="chip"
-                  class:selected={settings.genres?.includes(opt.id)}
-                  onclick={() => toggleFilter("genres", opt.id)}
-                >
-                  {opt.label}
-                </button>
-              {/each}
-            </div>
-          </div>
-
-          <p class="pool-note">{matchingSongCount} songs in current pool</p>
-        </div>
+        <HostSettings
+          {settings}
+          {matchingSongCount}
+          onApplySetting={applySetting}
+        />
 
         {#if !isHostPlaying}
           <form class="host-join" onsubmit={handleHostJoinAsPlayer}>
@@ -747,7 +601,10 @@
         <div class="modal-actions">
           <button
             class="btn secondary"
-            onclick={() => (showLeaveConfirm = false)}
+            onclick={() => {
+              hapticTap();
+              showLeaveConfirm = false;
+            }}
           >
             Cancel
           </button>
@@ -1014,68 +871,6 @@
     background: rgba(239, 68, 68, 0.28);
   }
 
-  .settings-box {
-    display: flex;
-    flex-direction: column;
-    gap: 0.85rem;
-    padding-top: 1rem;
-    border-top: 1px solid var(--border);
-    text-align: left;
-  }
-
-  .setting-group {
-    display: flex;
-    flex-direction: column;
-    gap: 0.4rem;
-  }
-
-  .setting-label {
-    font-size: 0.78rem;
-    color: var(--muted);
-    font-weight: 600;
-  }
-
-  .chip-row {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.45rem;
-  }
-
-  .chip-row.rounds {
-    display: grid;
-    grid-template-columns: repeat(4, 1fr);
-  }
-
-  .chip-row.two-col {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-  }
-
-  .chip {
-    padding: 0.45rem 0.75rem;
-    border-radius: 10px;
-    border: 1px solid var(--border);
-    background: rgba(7, 11, 20, 0.65);
-    color: var(--muted);
-    font-size: 0.82rem;
-    font-weight: 600;
-    cursor: pointer;
-    transition: all 0.15s ease;
-  }
-
-  .chip.selected {
-    background: rgba(56, 189, 248, 0.16);
-    border-color: rgba(56, 189, 248, 0.5);
-    color: var(--accent);
-  }
-
-  .pool-note {
-    margin: 0;
-    font-size: 0.78rem;
-    color: var(--muted);
-    text-align: right;
-  }
-
   .finish-header {
     text-align: center;
   }
@@ -1252,10 +1047,5 @@
     to {
       transform: rotate(360deg);
     }
-  }
-
-  .chip-row.three-col {
-    display: grid;
-    grid-template-columns: repeat(3, 1fr);
   }
 </style>

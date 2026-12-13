@@ -65,6 +65,7 @@ export async function createRoom(hostId, initialSettings = {}) {
             settings: {
                 totalRounds: 10,
                 gameMode: 'classic',
+                choiceCount: 4,
                 raceRule: 'ranked',
                 autoAdvance: false,
                 matchRule: 'exact', // 'exact' | 'song' | 'artist'
@@ -180,7 +181,7 @@ export async function resetToLobby(roomCode, playersMap = {}) {
     await update(ref(db, `rooms/${roomCode}`), updates);
 }
 
-export async function startRound(roomCode, roundNumber) {
+export async function startRound(roomCode, roundNumber, extraRoundData = {}) {
     await update(ref(db, `rooms/${roomCode}`), {
         guesses: null,
         currentRound: {
@@ -188,7 +189,8 @@ export async function startRound(roomCode, roundNumber) {
             snippetIndex: 0,
             phase: 'guessing',
             playTrigger: Date.now(),
-            reveal: null
+            reveal: null,
+            ...extraRoundData
         }
     });
 }
@@ -233,6 +235,7 @@ export async function submitGuess(roomCode, playerId, guessData) {
     await set(guessRef, {
         status: 'locked',
         snippetIndex: guessData.snippetIndex,
+        choiceId: guessData.choiceId ?? null,
         trackId: guessData.trackId ?? null,
         title: guessData.title ?? null,
         artist: guessData.artist ?? null,

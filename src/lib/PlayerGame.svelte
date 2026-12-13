@@ -8,6 +8,7 @@
         ExternalLink,
         Crown,
         Zap,
+        ListChecks,
         XCircle,
         X,
         RotateCcw,
@@ -16,6 +17,12 @@
     } from "lucide-svelte";
     import { searchSongs } from "./itunes.js";
     import { submitGuess, submitSkip, clearGuess } from "./roomService.js";
+    import {
+        hapticTap,
+        hapticSelect,
+        hapticSuccess,
+        hapticWarning,
+    } from "./haptics.js";
     import SnippetProgress from "./SnippetProgress.svelte";
     import AlbumCover from "./AlbumCover.svelte";
 
@@ -68,6 +75,7 @@
     let snippetIndex = $derived(round?.snippetIndex ?? 0);
     let gameMode = $derived(roomData?.meta?.settings?.gameMode ?? "classic");
     let raceRule = $derived(roomData?.meta?.settings?.raceRule ?? "ranked");
+    let choices = $derived(round?.choices ?? []);
     let myGuess = $derived(roomData?.guesses?.[myId] ?? null);
     let guesses = $derived(roomData?.guesses ?? {});
     let myScore = $derived(roomData?.players?.[myId]?.score ?? 0);
@@ -88,19 +96,6 @@
                   .sort((a, b) => b.score - a.score)
             : [],
     );
-
-    function triggerHaptic(pattern) {
-        if (
-            typeof navigator !== "undefined" &&
-            typeof navigator.vibrate === "function"
-        ) {
-            try {
-                navigator.vibrate(pattern);
-            } catch {
-                // Ignore unsupported devices
-            }
-        }
-    }
 
     function scrollSearchIntoView() {
         if (!searchWrapEl) return;
@@ -178,13 +173,13 @@
                 const key = `${roundNum}_guessing_correct`;
                 if (lastHapticKey !== key) {
                     lastHapticKey = key;
-                    triggerHaptic([40, 60, 80]);
+                    hapticSuccess();
                 }
             } else if (myGuess?.status === "wrong" && gameMode === "race") {
                 const key = `${roundNum}_wrong_${myGuess.wrongAt ?? myGuess.submittedAt}`;
                 if (lastHapticKey !== key) {
                     lastHapticKey = key;
-                    triggerHaptic([70, 45, 70]);
+                    hapticWarning();
                 }
             }
         } else if (phase === "revealing") {
@@ -195,13 +190,13 @@
                     lastHapticKey !== key
                 ) {
                     lastHapticKey = key;
-                    triggerHaptic([40, 60, 80]);
+                    hapticSuccess();
                 }
             } else if (revealOutcome === "wrong") {
                 const key = `${roundNum}_reveal_wrong`;
                 if (lastHapticKey !== key) {
                     lastHapticKey = key;
-                    triggerHaptic([70, 45, 70]);
+                    hapticWarning();
                 }
             }
         }
@@ -250,6 +245,7 @@
     }
 
     function clearSearchInput() {
+        hapticTap();
         clearTimeout(blurTimer);
         resetSearchState();
         searchInputEl?.focus();
@@ -331,7 +327,7 @@
         resetSearchState();
         isSearchFocused = false;
         showSkipConfirm = false;
-        triggerHaptic(25);
+        hapticSelect();
         await submitGuess(roomCode, myId, {
             snippetIndex,
             trackId: track.trackId,
@@ -340,10 +336,26 @@
         });
     }
 
+    async function selectChoice(option) {
+        if (touchMoved) {
+            touchMoved = false;
+            return;
+        }
+        showSkipConfirm = false;
+        hapticSelect();
+        await submitGuess(roomCode, myId, {
+            snippetIndex,
+            choiceId: option.id,
+            trackId: option.trackId,
+            title: option.title,
+            artist: option.artist,
+        });
+    }
+
     async function handleUnlockGuess() {
         if (isUnlocking) return;
         isUnlocking = true;
-        triggerHaptic(18);
+        hapticSelect();
         try {
             await clearGuess(roomCode, myId);
         } finally {
@@ -356,7 +368,7 @@
         showSkipConfirm = false;
         resetSearchState();
         isSearchFocused = false;
-        triggerHaptic(20);
+        hapticWarning();
         await submitSkip(roomCode, myId, snippetIndex);
     }
 </script>
@@ -397,20 +409,28 @@
         {:else}
             <div class="header-row">
                 <span class="round-tag">#{round.roundNumber}</span>
-                {#if gameMode === "race"}
-                    <span class="badge race-badge">
-                        <Zap size={12} />
-                        <span>
-                            {raceRule === "first" ? "First Wins" : "Race"}
+                <div class="header-badges">
+                    {#if gameMode === "race"}
+                        <span class="badge race-badge">
+                            <Zap size={12} />
+                            <span>
+                                {raceRule === "first" ? "First Wins" : "Race"}
+                            </span>
                         </span>
-                    </span>
-                {:else}
-                    <span class="badge">{POINTS[snippetIndex]}p</span>
-                {/if}
+                    {:else}
+                        {#if gameMode === "multipleChoice"}
+                            <span class="badge choice-badge">
+                                <ListChecks size={12} />
+                                <span>Easy</span>
+                            </span>
+                        {/if}
+                        <span class="badge">{POINTS[snippetIndex]}p</span>
+                    {/if}
+                </div>
             </div>
 
             {#if showProgress}
-                {#if gameMode === "classic"}
+                {#if gameMode === "classic" || gameMode === "multipleChoice"}
                     <SnippetProgress
                         breakpoints={BREAKPOINTS}
                         {snippetIndex}
@@ -444,9 +464,13 @@
                         <strong>
                             {gameMode === "race" ? "Checking..." : "Locked In"}
                         </strong>
-                        <p>{myGuess.title} — {myGuess.artist}</p>
+                        <p>
+                            {myGuess.title}{myGuess.artist
+                                ? ` — ${myGuess.artist}`
+                                : ""}
+                        </p>
                     </div>
-                    {#if gameMode === "classic"}
+                    {#if gameMode === "classic" || gameMode === "multipleChoice"}
                         <button
                             type="button"
                             class="change-btn"
@@ -469,6 +493,42 @@
                         <p>Waiting for next clip...</p>
                     </div>
                 </div>
+            {:else if gameMode === "multipleChoice"}
+                <div
+                    class="choice-list"
+                    class:scrollable={choices.length > 8}
+                    ontouchstart={handleTouchStart}
+                    ontouchmove={handleTouchMove}
+                >
+                    {#each choices as option, idx (option.id)}
+                        <button
+                            type="button"
+                            class="choice-btn"
+                            onclick={() => selectChoice(option)}
+                        >
+                            <span class="choice-letter">
+                                {String.fromCharCode(65 + idx)}
+                            </span>
+                            <div class="choice-copy">
+                                <strong>{option.title}</strong>
+                                {#if option.artist}
+                                    <span>{option.artist}</span>
+                                {/if}
+                            </div>
+                        </button>
+                    {/each}
+                </div>
+
+                <button
+                    class="btn secondary skip-btn"
+                    onclick={() => {
+                        hapticTap();
+                        showSkipConfirm = true;
+                    }}
+                >
+                    <MinusCircle size={15} />
+                    <span>Skip</span>
+                </button>
             {:else}
                 {#if myGuess?.status === "wrong" && gameMode === "race"}
                     {#key myGuess.wrongAt ?? myGuess.submittedAt}
@@ -564,7 +624,10 @@
 
                 <button
                     class="btn secondary skip-btn"
-                    onclick={() => (showSkipConfirm = true)}
+                    onclick={() => {
+                        hapticTap();
+                        showSkipConfirm = true;
+                    }}
                 >
                     <MinusCircle size={15} />
                     <span>Skip</span>
@@ -712,10 +775,47 @@
                 target="_blank"
                 rel="noopener noreferrer"
                 class="yt-link"
+                onclick={() => hapticTap()}
             >
                 <span>YouTube</span>
                 <ExternalLink size={13} />
             </a>
+
+            {#if gameMode === "multipleChoice" && choices.length > 0}
+                <div class="reveal-choices">
+                    <h3>Options</h3>
+                    <div
+                        class="reveal-choices-list"
+                        class:scrollable={choices.length > 8}
+                    >
+                        {#each choices as option (option.id)}
+                            {@const isRight = option.id === "correct"}
+                            {@const isMyWrongPick =
+                                !isRight &&
+                                (myGuess?.choiceId === option.id ||
+                                    (myGuess?.title === option.title &&
+                                        myGuess?.artist === option.artist))}
+                            <div
+                                class="reveal-choice-row"
+                                class:is-right={isRight}
+                                class:is-wrong-pick={isMyWrongPick}
+                            >
+                                <div class="choice-copy">
+                                    <strong>{option.title}</strong>
+                                    {#if option.artist}
+                                        <span>{option.artist}</span>
+                                    {/if}
+                                </div>
+                                {#if isRight}
+                                    <CheckCircle2 size={16} />
+                                {:else if isMyWrongPick}
+                                    <XCircle size={16} />
+                                {/if}
+                            </div>
+                        {/each}
+                    </div>
+                </div>
+            {/if}
 
             <div class="my-score">Total Score: <strong>{myScore}p</strong></div>
 
@@ -769,7 +869,10 @@
                 <div class="modal-actions">
                     <button
                         class="btn secondary"
-                        onclick={() => (showSkipConfirm = false)}
+                        onclick={() => {
+                            hapticTap();
+                            showSkipConfirm = false;
+                        }}
                     >
                         Cancel
                     </button>
@@ -805,6 +908,12 @@
         align-items: center;
     }
 
+    .header-badges {
+        display: flex;
+        align-items: center;
+        gap: 0.4rem;
+    }
+
     .round-tag {
         font-size: 0.9rem;
         font-weight: 700;
@@ -827,6 +936,161 @@
         background: rgba(250, 204, 21, 0.14);
         border-color: rgba(250, 204, 21, 0.35);
         color: #facc15;
+    }
+
+    .choice-badge {
+        background: rgba(168, 85, 247, 0.15);
+        border-color: rgba(168, 85, 247, 0.35);
+        color: #c084fc;
+    }
+
+    /* Multiple Choice Buttons */
+    .choice-list {
+        display: flex;
+        flex-direction: column;
+        gap: 0.5rem;
+    }
+
+    .choice-list.scrollable {
+        max-height: min(380px, 52dvh);
+        overflow-y: auto;
+        overscroll-behavior: contain;
+        touch-action: pan-y;
+        -webkit-overflow-scrolling: touch;
+        padding-right: 0.15rem;
+    }
+
+    .choice-btn {
+        width: 100%;
+        min-height: 52px;
+        display: flex;
+        align-items: center;
+        gap: 0.75rem;
+        padding: 0.6rem 0.8rem;
+        border-radius: 12px;
+        border: 1px solid var(--border);
+        background: rgba(7, 11, 20, 0.78);
+        color: var(--text);
+        text-align: left;
+        cursor: pointer;
+        user-select: none;
+        flex-shrink: 0;
+        -webkit-tap-highlight-color: transparent;
+        transition:
+            border-color 0.14s ease,
+            background-color 0.14s ease,
+            transform 0.1s ease;
+    }
+
+    .choice-btn:hover {
+        border-color: rgba(56, 189, 248, 0.45);
+    }
+
+    .choice-btn:active {
+        transform: scale(0.985);
+        border-color: rgba(56, 189, 248, 0.65);
+        background: rgba(56, 189, 248, 0.14);
+    }
+
+    .choice-letter {
+        width: 28px;
+        height: 28px;
+        border-radius: 8px;
+        background: var(--surface-2);
+        border: 1px solid var(--border);
+        color: var(--accent);
+        font-size: 0.78rem;
+        font-weight: 800;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        flex-shrink: 0;
+    }
+
+    .choice-copy {
+        flex: 1;
+        display: flex;
+        flex-direction: column;
+        min-width: 0;
+    }
+
+    .choice-copy strong {
+        font-size: 0.92rem;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
+
+    .choice-copy span {
+        font-size: 0.78rem;
+        color: var(--muted);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
+
+    .reveal-choices {
+        width: 100%;
+        display: flex;
+        flex-direction: column;
+        gap: 0.4rem;
+        text-align: left;
+    }
+
+    .reveal-choices h3 {
+        margin: 0;
+        font-size: 0.74rem;
+        color: var(--muted);
+        text-transform: uppercase;
+        letter-spacing: 0.08em;
+    }
+
+    .reveal-choices-list {
+        display: flex;
+        flex-direction: column;
+        gap: 0.4rem;
+    }
+
+    .reveal-choices-list.scrollable {
+        max-height: 230px;
+        overflow-y: auto;
+        overscroll-behavior: contain;
+        touch-action: pan-y;
+        -webkit-overflow-scrolling: touch;
+        padding-right: 0.15rem;
+    }
+
+    .reveal-choice-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 0.6rem;
+        padding: 0.55rem 0.8rem;
+        border-radius: 10px;
+        background: rgba(7, 11, 20, 0.55);
+        border: 1px solid var(--border);
+        color: var(--muted);
+        flex-shrink: 0;
+    }
+
+    .reveal-choice-row.is-right {
+        background: rgba(34, 197, 94, 0.14);
+        border-color: rgba(34, 197, 94, 0.45);
+        color: #4ade80;
+    }
+
+    .reveal-choice-row.is-right .choice-copy span {
+        color: rgba(74, 222, 128, 0.85);
+    }
+
+    .reveal-choice-row.is-wrong-pick {
+        background: rgba(239, 68, 68, 0.14);
+        border-color: rgba(239, 68, 68, 0.45);
+        color: #f87171;
+    }
+
+    .reveal-choice-row.is-wrong-pick .choice-copy span {
+        color: rgba(248, 113, 113, 0.85);
     }
 
     .race-timer {
