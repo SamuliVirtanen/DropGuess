@@ -496,7 +496,7 @@
             {:else if gameMode === "multipleChoice"}
                 <div
                     class="choice-list"
-                    class:scrollable={choices.length > 8}
+                    class:compact={choices.length > 8}
                     ontouchstart={handleTouchStart}
                     ontouchmove={handleTouchMove}
                 >
@@ -784,10 +784,7 @@
             {#if gameMode === "multipleChoice" && choices.length > 0}
                 <div class="reveal-choices">
                     <h3>Options</h3>
-                    <div
-                        class="reveal-choices-list"
-                        class:scrollable={choices.length > 8}
-                    >
+                    <div class="reveal-choices-list">
                         {#each choices as option (option.id)}
                             {@const isRight = option.id === "correct"}
                             {@const isMyWrongPick =
@@ -944,20 +941,15 @@
         color: #c084fc;
     }
 
-    /* Multiple Choice Buttons */
+    /* Multiple Choice Buttons — flow naturally with page scroll (no inner scroll trap) */
     .choice-list {
         display: flex;
         flex-direction: column;
         gap: 0.5rem;
     }
 
-    .choice-list.scrollable {
-        max-height: min(380px, 52dvh);
-        overflow-y: auto;
-        overscroll-behavior: contain;
-        touch-action: pan-y;
-        -webkit-overflow-scrolling: touch;
-        padding-right: 0.15rem;
+    .choice-list.compact {
+        gap: 0.4rem;
     }
 
     .choice-btn {
@@ -980,6 +972,12 @@
             border-color 0.14s ease,
             background-color 0.14s ease,
             transform 0.1s ease;
+    }
+
+    .choice-list.compact .choice-btn {
+        min-height: 46px;
+        padding: 0.48rem 0.72rem;
+        gap: 0.65rem;
     }
 
     .choice-btn:hover {
@@ -1005,6 +1003,12 @@
         align-items: center;
         justify-content: center;
         flex-shrink: 0;
+    }
+
+    .choice-list.compact .choice-letter {
+        width: 25px;
+        height: 25px;
+        font-size: 0.74rem;
     }
 
     .choice-copy {
@@ -1049,15 +1053,6 @@
         display: flex;
         flex-direction: column;
         gap: 0.4rem;
-    }
-
-    .reveal-choices-list.scrollable {
-        max-height: 230px;
-        overflow-y: auto;
-        overscroll-behavior: contain;
-        touch-action: pan-y;
-        -webkit-overflow-scrolling: touch;
-        padding-right: 0.15rem;
     }
 
     .reveal-choice-row {
@@ -1330,7 +1325,6 @@
         gap: 0.5rem;
         max-height: 290px;
         overflow-y: auto;
-        overscroll-behavior: contain;
         touch-action: pan-y;
         -webkit-overflow-scrolling: touch;
     }

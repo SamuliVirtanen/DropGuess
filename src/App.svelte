@@ -241,7 +241,6 @@
 
   async function handleHostRoom() {
     errorMsg = "";
-    hapticSelect();
     isLoading = true;
     try {
       const code = await createRoom(myId, loadSavedSettings());
@@ -275,7 +274,6 @@
       return;
     }
 
-    hapticSelect();
     isLoading = true;
     try {
       const joinedCode = await joinRoom(cleanCode, myId, cleanName);

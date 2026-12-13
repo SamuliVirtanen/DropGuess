@@ -1,11 +1,11 @@
 // src/lib/haptics.js
 
-function vibrate(pattern) {
+function vibrate(durationMs) {
     if (typeof navigator === "undefined" || typeof navigator.vibrate !== "function") {
         return;
     }
     try {
-        navigator.vibrate(pattern);
+        navigator.vibrate(durationMs);
     } catch {
         // Ignore on unsupported devices or blocked contexts
     }
@@ -21,22 +21,22 @@ export function hapticSelect() {
     vibrate(18);
 }
 
-// Positive double-tap for copying codes/links, joining/creating rooms, and starting
+// Solid single pulse for copying codes/links, joining/creating rooms, and starting
 export function hapticConfirm() {
-    vibrate([14, 32, 24]);
+    vibrate(26);
 }
 
-// Celebratory pulse for correct answers
+// Clear pulse for correct answers
 export function hapticSuccess() {
-    vibrate([40, 60, 80]);
+    vibrate(45);
 }
 
-// Alert pulse for wrong guesses, kicking players, skipping, or leaving a room
+// Firmer pulse for wrong guesses, kicking players, skipping, or leaving a room
 export function hapticWarning() {
-    vibrate([60, 45, 60]);
+    vibrate(60);
 }
 
-// Error pulse for validation or network failures
+// Firm pulse for validation or network failures
 export function hapticError() {
-    vibrate([80, 50, 80]);
+    vibrate(75);
 }

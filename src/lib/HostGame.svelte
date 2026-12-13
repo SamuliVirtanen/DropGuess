@@ -757,7 +757,6 @@
     }
 
     async function handleNextSnippet() {
-        hapticSelect();
         enableWakeLock();
         clearTimeout(autoReplayTimer);
         clearTimeout(autoAdvanceTimer);
@@ -766,6 +765,8 @@
             await handleReveal();
             return;
         }
+
+        hapticSelect();
 
         const preserved = {};
         for (const [pid, g] of Object.entries(guesses)) {
