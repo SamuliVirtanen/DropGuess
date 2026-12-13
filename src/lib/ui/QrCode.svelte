@@ -1,7 +1,7 @@
 <script>
     import QRCode from "qrcode";
     import { Copy, Check } from "lucide-svelte";
-    import { hapticConfirm } from "./haptics.js";
+    import { hapticConfirm } from "../services/haptics.js";
 
     let { roomCode, size = 148 } = $props();
 

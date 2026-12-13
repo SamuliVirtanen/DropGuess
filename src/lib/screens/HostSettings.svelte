@@ -22,8 +22,8 @@
         ROUND_OPTIONS,
         REGION_OPTIONS,
         GENRE_OPTIONS,
-    } from "./songCatalog.js";
-    import { hapticTap } from "./haptics.js";
+    } from "../game/songCatalog.js";
+    import { hapticTap } from "../services/haptics.js";
 
     const CHOICE_COUNTS = [4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16];
     const CLIP_DURATIONS = [8, 15, 30];

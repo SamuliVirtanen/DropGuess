@@ -1,5 +1,5 @@
 // src/lib/itunes.js
-import { FALLBACK_CATALOG, loadSongCatalog } from "./songCatalog.js";
+import { FALLBACK_CATALOG, loadSongCatalog } from "../game/songCatalog.js";
 
 const ITUNES_SEARCH_URL = "https://itunes.apple.com/search";
 const SEARCH_CACHE_KEY = "dg_itunes_search_v1";

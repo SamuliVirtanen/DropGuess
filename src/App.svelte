@@ -24,44 +24,33 @@
     deleteRoom,
     updateRoomSettings,
     resetToLobby,
-  } from "./lib/roomService.js";
+  } from "./lib/services/roomService.js";
   import {
     FALLBACK_CATALOG,
     loadSongCatalog,
     filterSongs,
-  } from "./lib/songCatalog.js";
-  import { stopAudio } from "./lib/audioPlayer.js";
+  } from "./lib/game/songCatalog.js";
+  import { stopAudio } from "./lib/services/audioPlayer.js";
   import {
     getInviteRoomFromUrl,
     saveActiveSession,
     loadActiveSession,
     clearActiveSession,
-  } from "./lib/sessionStorage.js";
-  import { enableWakeLock, disableWakeLock } from "./lib/wakeAndAudio.js";
+  } from "./lib/services/sessionStorage.js";
+  import { enableWakeLock, disableWakeLock } from "./lib/services/wakeAndAudio.js";
   import {
     hapticTap,
     hapticSelect,
     hapticConfirm,
     hapticWarning,
     hapticError,
-  } from "./lib/haptics.js";
-  import HostGame from "./lib/HostGame.svelte";
-  import PlayerGame from "./lib/PlayerGame.svelte";
-  import HostSettings from "./lib/HostSettings.svelte";
-  import QrCode from "./lib/QrCode.svelte";
-
-  function portal(node) {
-    if (typeof document !== "undefined") {
-      document.body.appendChild(node);
-    }
-    return {
-      destroy() {
-        if (node.parentNode) {
-          node.parentNode.removeChild(node);
-        }
-      },
-    };
-  }
+  } from "./lib/services/haptics.js";
+  import HostGame from "./lib/screens/HostGame.svelte";
+  import PlayerGame from "./lib/screens/PlayerGame.svelte";
+  import HostSettings from "./lib/screens/HostSettings.svelte";
+  import QrCode from "./lib/ui/QrCode.svelte";
+  import ConfirmModal from "./lib/ui/ConfirmModal.svelte";
+  import { DEFAULT_SETTINGS } from "./lib/game/constants.js";
 
   const myId =
     localStorage.getItem("dg_id") ||
@@ -70,23 +59,6 @@
       localStorage.setItem("dg_id", id);
       return id;
     })();
-
-  const DEFAULT_SETTINGS = {
-    totalRounds: 10,
-    gameMode: "classic",
-    choiceCount: 4,
-    choicePlayStyle: "steps",
-    reverseInput: "choices",
-    bluffDuration: 15,
-    yearDuration: 15,
-    raceRule: "ranked",
-    autoAdvance: false,
-    turnBased: false,
-    remoteAudio: false,
-    matchRule: "exact",
-    regions: ["finnish", "international"],
-    genres: ["pop", "rock", "hiphop", "electronic", "metal"],
-  };
 
   function loadSavedSettings() {
     try {
@@ -600,33 +572,21 @@
       {/if}
     </section>
   {/if}
-
-  {#if showLeaveConfirm}
-    <div class="modal-backdrop" use:portal transition:fade={{ duration: 120 }}>
-      <div class="modal" transition:scale={{ duration: 150, start: 0.96 }}>
-        <h3>{role === "host" ? "Close Room?" : "Leave Room?"}</h3>
-        <p>
-          {role === "host"
-            ? "Closing the room will remove all players."
-            : "Are you sure you want to leave?"}
-        </p>
-        <div class="modal-actions">
-          <button
-            class="btn secondary"
-            onclick={() => {
-              hapticTap();
-              showLeaveConfirm = false;
-            }}
-          >
-            Cancel
-          </button>
-          <button class="btn danger" onclick={confirmLeaveRoom}>
-            {role === "host" ? "Close Room" : "Leave"}
-          </button>
-        </div>
-      </div>
-    </div>
-  {/if}
+  <ConfirmModal
+    open={showLeaveConfirm}
+    title={role === "host" ? "Close Room?" : "Leave Room?"}
+    message={role === "host"
+      ? "Closing the room will remove all players."
+      : "Are you sure you want to leave?"}
+    cancelLabel="Cancel"
+    confirmLabel={role === "host" ? "Close Room" : "Leave"}
+    confirmVariant="danger"
+    onCancel={() => {
+      hapticTap();
+      showLeaveConfirm = false;
+    }}
+    onConfirm={confirmLeaveRoom}
+  />
 </main>
 
 <style>
