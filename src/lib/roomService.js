@@ -66,6 +66,8 @@ export async function createRoom(hostId, initialSettings = {}) {
                 totalRounds: 10,
                 gameMode: 'classic',
                 choiceCount: 4,
+                choicePlayStyle: 'steps', // 'steps' | 'full30'
+                reverseInput: 'choices',  // 'choices' | 'search'
                 bluffDuration: 15,
                 yearDuration: 15,
                 raceRule: 'ranked',

@@ -102,6 +102,12 @@
     let phase = $derived(round?.phase ?? "idle");
     let snippetIndex = $derived(round?.snippetIndex ?? 0);
     let gameMode = $derived(roomData?.meta?.settings?.gameMode ?? "classic");
+    let choicePlayStyle = $derived(
+        roomData?.meta?.settings?.choicePlayStyle ?? "steps",
+    );
+    let reverseInput = $derived(
+        roomData?.meta?.settings?.reverseInput ?? "choices",
+    );
     let raceRule = $derived(roomData?.meta?.settings?.raceRule ?? "ranked");
     let choices = $derived(round?.choices ?? []);
     let showChoiceArtists = $derived(
@@ -116,13 +122,19 @@
     let guesses = $derived(roomData?.guesses ?? {});
     let votes = $derived(roomData?.votes ?? {});
     let myScore = $derived(roomData?.players?.[myId]?.score ?? 0);
+    let isChoiceMode = $derived(
+        gameMode === "multipleChoice" ||
+            (gameMode === "reverse" && reverseInput === "choices"),
+    );
     let isStepBasedMode = $derived(
         gameMode === "classic" ||
-            gameMode === "multipleChoice" ||
+            (gameMode === "multipleChoice" && choicePlayStyle === "steps") ||
             gameMode === "lowpass",
     );
     let isRaceStyleMode = $derived(
-        gameMode === "race" || gameMode === "reverse",
+        gameMode === "race" ||
+            gameMode === "reverse" ||
+            (gameMode === "multipleChoice" && choicePlayStyle === "full30"),
     );
 
     let votedOption = $derived(
@@ -254,7 +266,11 @@
                     lastHapticKey = key;
                     hapticSuccess();
                 }
-            } else if (myGuess?.status === "wrong" && isRaceStyleMode) {
+            } else if (
+                (myGuess?.status === "wrong" ||
+                    myGuess?.status === "wrong_locked") &&
+                isRaceStyleMode
+            ) {
                 const key = `${roundNum}_wrong_${myGuess.wrongAt ?? myGuess.submittedAt}`;
                 if (lastHapticKey !== key) {
                     lastHapticKey = key;
@@ -761,7 +777,7 @@
                     </div>
                 </div>
 
-                {#if showProgress && gameMode === "multipleChoice"}
+                {#if showProgress && isChoiceMode}
                     <div class="status-list top-status">
                         <h3>Players</h3>
                         {#each players as p (p.id)}
@@ -785,7 +801,7 @@
                                     {:else if g?.status === "locked"}
                                         <Lock size={13} />
                                         <span>Locked</span>
-                                    {:else if g?.status === "wrong"}
+                                    {:else if g?.status === "wrong" || g?.status === "wrong_locked"}
                                         <XCircle size={13} />
                                         <span>Wrong</span>
                                     {:else if g?.status === "skipped"}
@@ -826,7 +842,16 @@
                     {:else if gameMode === "reverse"}
                         <span class="badge reverse-badge">
                             <Rewind size={12} />
-                            <span>Reverse Race</span>
+                            <span>
+                                {reverseInput === "choices"
+                                    ? "Reverse"
+                                    : "Reverse Race"}
+                            </span>
+                        </span>
+                    {:else if gameMode === "multipleChoice" && choicePlayStyle === "full30"}
+                        <span class="badge choice-badge">
+                            <ListChecks size={12} />
+                            <span>Easy 30s</span>
                         </span>
                     {:else if gameMode === "yearGuess"}
                         <span class="badge year-badge">
@@ -927,6 +952,23 @@
                         <p>Waiting for next round...</p>
                     </div>
                 </div>
+            {:else if myGuess?.status === "wrong_locked"}
+                <div
+                    class="verdict-banner wrong"
+                    in:scale={{ duration: 160, start: 0.96 }}
+                >
+                    <div class="verdict-icon">
+                        <XCircle size={22} />
+                    </div>
+                    <div class="verdict-copy">
+                        <strong>Wrong! (0p)</strong>
+                        <span>
+                            {myGuess.title}{myGuess.artist
+                                ? ` — ${myGuess.artist}`
+                                : ""} • Waiting for reveal...
+                        </span>
+                    </div>
+                </div>
             {:else if gameMode === "yearGuess"}
                 <form class="year-picker-box" onsubmit={lockInYearGuess}>
                     <div class="decade-row">
@@ -1007,7 +1049,7 @@
                     <MinusCircle size={15} />
                     <span>Skip</span>
                 </button>
-            {:else if gameMode === "multipleChoice"}
+            {:else if isChoiceMode}
                 <div class="choice-list" class:compact={choices.length > 8}>
                     {#each choices as option, idx (option.id)}
                         <button
@@ -1139,7 +1181,7 @@
                 </button>
             {/if}
         {/if}
-        {#if showProgress && !(myGuess?.status === "correct" && myGuess?.reveal && gameMode === "multipleChoice")}
+        {#if showProgress && !(myGuess?.status === "correct" && myGuess?.reveal && isChoiceMode)}
             <div
                 class="status-list"
                 class:mobile-hidden={isSearchFocused &&
@@ -1167,7 +1209,7 @@
                             {:else if g?.status === "locked"}
                                 <Lock size={13} />
                                 <span>Locked</span>
-                            {:else if g?.status === "wrong"}
+                            {:else if g?.status === "wrong" || g?.status === "wrong_locked"}
                                 <XCircle size={13} />
                                 <span>Wrong</span>
                             {:else if g?.status === "skipped"}
@@ -1421,7 +1463,7 @@
                 <ExternalLink size={13} />
             </a>
 
-            {#if gameMode === "multipleChoice"}
+            {#if isChoiceMode}
                 <div class="my-score">
                     Total Score: <strong>{myScore}p</strong>
                 </div>
@@ -1518,7 +1560,7 @@
                         {/each}
                     </div>
                 </div>
-            {:else if gameMode === "multipleChoice" && choices.length > 0}
+            {:else if isChoiceMode && choices.length > 0}
                 <div class="reveal-choices">
                     <h3>Options</h3>
                     <div class="reveal-choices-list">
@@ -1551,7 +1593,7 @@
                 </div>
             {/if}
 
-            {#if gameMode !== "multipleChoice"}
+            {#if !isChoiceMode}
                 <div class="my-score">
                     Total Score: <strong>{myScore}p</strong>
                 </div>
@@ -2828,7 +2870,8 @@
         color: var(--muted);
     }
 
-    .pill.wrong {
+    .pill.wrong,
+    .pill.wrong_locked {
         background: rgba(239, 68, 68, 0.18);
         color: #f87171;
     }

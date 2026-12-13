@@ -44,7 +44,8 @@
             id: "multipleChoice",
             title: "Multiple Choice",
             tag: "Party Easy",
-            description: "Pick from 4–16 song buttons — no typing needed",
+            description:
+                "Pick from 4–16 song buttons — step-by-step or full 30s",
             icon: ListChecks,
         },
         {
@@ -60,7 +61,7 @@
             title: "Reverse Audio",
             tag: "30s Backwards",
             description:
-                "Full 30s plays backwards — race to guess 1st, 2nd, 3rd",
+                "Full 30s plays backwards — multiple choice or search race",
             icon: Rewind,
         },
         {
@@ -84,6 +85,8 @@
 
     let gameMode = $derived(settings?.gameMode ?? "classic");
     let choiceCount = $derived(settings?.choiceCount ?? 4);
+    let choicePlayStyle = $derived(settings?.choicePlayStyle ?? "steps");
+    let reverseInput = $derived(settings?.reverseInput ?? "choices");
     let bluffDuration = $derived(settings?.bluffDuration ?? 15);
     let yearDuration = $derived(settings?.yearDuration ?? 15);
     let raceRule = $derived(settings?.raceRule ?? "ranked");
@@ -171,6 +174,37 @@
         {#if gameMode === "multipleChoice"}
             <div class="sub-group">
                 <div class="label-row">
+                    <span class="block-label">Clip Playback</span>
+                    <span class="sub-hint">
+                        {choicePlayStyle === "full30"
+                            ? "Full 30s ranked race"
+                            : "Step-by-step (1s–30s)"}
+                    </span>
+                </div>
+                <div class="segmented two-col">
+                    <button
+                        type="button"
+                        class="seg-btn"
+                        class:selected={choicePlayStyle === "steps"}
+                        onclick={() =>
+                            applyWithHaptic({ choicePlayStyle: "steps" })}
+                    >
+                        Steps (1s–30s)
+                    </button>
+                    <button
+                        type="button"
+                        class="seg-btn"
+                        class:selected={choicePlayStyle === "full30"}
+                        onclick={() =>
+                            applyWithHaptic({ choicePlayStyle: "full30" })}
+                    >
+                        Full 30s
+                    </button>
+                </div>
+            </div>
+
+            <div class="sub-group">
+                <div class="label-row">
                     <span class="block-label">Song Options per Round</span>
                     <span class="sub-hint">
                         1 right + {choiceCount - 1} decoys
@@ -190,6 +224,105 @@
                     {/each}
                 </div>
             </div>
+        {:else if gameMode === "reverse"}
+            <div class="sub-group">
+                <div class="label-row">
+                    <span class="block-label">Answer Style</span>
+                    <span class="sub-hint">
+                        {reverseInput === "choices"
+                            ? "Pick from song buttons"
+                            : "Type & search song"}
+                    </span>
+                </div>
+                <div class="segmented two-col">
+                    <button
+                        type="button"
+                        class="seg-btn"
+                        class:selected={reverseInput === "choices"}
+                        onclick={() =>
+                            applyWithHaptic({ reverseInput: "choices" })}
+                    >
+                        Multiple Choice
+                    </button>
+                    <button
+                        type="button"
+                        class="seg-btn"
+                        class:selected={reverseInput === "search"}
+                        onclick={() =>
+                            applyWithHaptic({ reverseInput: "search" })}
+                    >
+                        Search / Type
+                    </button>
+                </div>
+            </div>
+
+            {#if reverseInput === "choices"}
+                <div class="sub-group">
+                    <div class="label-row">
+                        <span class="block-label">Song Options per Round</span>
+                        <span class="sub-hint">
+                            1 right + {choiceCount - 1} decoys
+                        </span>
+                    </div>
+                    <div class="segmented choice-grid">
+                        {#each CHOICE_COUNTS as count}
+                            <button
+                                type="button"
+                                class="seg-btn"
+                                class:selected={choiceCount === count}
+                                onclick={() =>
+                                    applyWithHaptic({ choiceCount: count })}
+                            >
+                                {count}
+                            </button>
+                        {/each}
+                    </div>
+                </div>
+            {:else}
+                <div class="sub-group">
+                    <div class="label-row">
+                        <span class="block-label">Accepted Answer</span>
+                        <span class="sub-hint">
+                            {#if matchRule === "exact"}
+                                Title + Artist
+                            {:else if matchRule === "song"}
+                                Title only
+                            {:else}
+                                Artist only
+                            {/if}
+                        </span>
+                    </div>
+                    <div class="segmented three-col">
+                        <button
+                            type="button"
+                            class="seg-btn"
+                            class:selected={matchRule === "exact"}
+                            onclick={() =>
+                                applyWithHaptic({ matchRule: "exact" })}
+                        >
+                            Exact
+                        </button>
+                        <button
+                            type="button"
+                            class="seg-btn"
+                            class:selected={matchRule === "song"}
+                            onclick={() =>
+                                applyWithHaptic({ matchRule: "song" })}
+                        >
+                            Song
+                        </button>
+                        <button
+                            type="button"
+                            class="seg-btn"
+                            class:selected={matchRule === "artist"}
+                            onclick={() =>
+                                applyWithHaptic({ matchRule: "artist" })}
+                        >
+                            Artist
+                        </button>
+                    </div>
+                </div>
+            {/if}
         {:else if gameMode === "bluff"}
             <div class="sub-group">
                 <div class="label-row">

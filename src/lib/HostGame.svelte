@@ -145,19 +145,31 @@
     let choiceCount = $derived(
         Math.min(16, Math.max(4, roomData?.meta?.settings?.choiceCount ?? 4)),
     );
+    let choicePlayStyle = $derived(
+        roomData?.meta?.settings?.choicePlayStyle ?? "steps",
+    );
+    let reverseInput = $derived(
+        roomData?.meta?.settings?.reverseInput ?? "choices",
+    );
     let bluffDuration = $derived(roomData?.meta?.settings?.bluffDuration ?? 15);
     let yearDuration = $derived(roomData?.meta?.settings?.yearDuration ?? 15);
     let raceRule = $derived(roomData?.meta?.settings?.raceRule ?? "ranked");
     let autoAdvance = $derived(Boolean(roomData?.meta?.settings?.autoAdvance));
     let matchRule = $derived(roomData?.meta?.settings?.matchRule ?? "exact");
     let isLastRound = $derived((round?.roundNumber ?? 0) >= totalRounds);
+    let isChoiceMode = $derived(
+        gameMode === "multipleChoice" ||
+            (gameMode === "reverse" && reverseInput === "choices"),
+    );
     let isStepBasedMode = $derived(
         gameMode === "classic" ||
-            gameMode === "multipleChoice" ||
+            (gameMode === "multipleChoice" && choicePlayStyle === "steps") ||
             gameMode === "lowpass",
     );
     let isRaceStyleMode = $derived(
-        gameMode === "race" || gameMode === "reverse",
+        gameMode === "race" ||
+            gameMode === "reverse" ||
+            (gameMode === "multipleChoice" && choicePlayStyle === "full30"),
     );
 
     let players = $derived(
@@ -183,7 +195,13 @@
                 return false;
             }
             const st = guesses[p.id]?.status;
-            if (isRaceStyleMode) return st !== "correct" && st !== "skipped";
+            if (isRaceStyleMode) {
+                return (
+                    st !== "correct" &&
+                    st !== "skipped" &&
+                    st !== "wrong_locked"
+                );
+            }
             return !st;
         }),
     );
@@ -267,7 +285,10 @@
     }
 
     function playCurrentModeClip(stepIdx) {
-        if (gameMode === "race") {
+        if (
+            gameMode === "race" ||
+            (gameMode === "multipleChoice" && choicePlayStyle === "full30")
+        ) {
             playSnippet(30, true);
             isPlayingClip = true;
         } else if (gameMode === "reverse") {
@@ -822,7 +843,7 @@
                 }
             } else if (isRaceStyleMode) {
                 updateGuess(roomCode, pid, {
-                    status: "wrong",
+                    status: isChoiceMode ? "wrong_locked" : "wrong",
                     wrongAt: Date.now(),
                 });
             }
@@ -869,7 +890,9 @@
             }, 900);
         } else if (
             ((gameMode === "race" && raceRule === "ranked") ||
-                gameMode === "reverse") &&
+                gameMode === "reverse" ||
+                (gameMode === "multipleChoice" &&
+                    choicePlayStyle === "full30")) &&
             allActed
         ) {
             clearTimeout(autoAdvanceTimer);
@@ -879,14 +902,15 @@
         }
     });
 
-    // Auto-Play: Ranked Race / Reverse Race auto-starts next song after playing out the current one
+    // Auto-Play: Ranked Race / Reverse Race / Full-30s Choice auto-starts next song
     $effect(() => {
         if (
             !autoAdvance ||
             phase !== "revealing" ||
             !(
                 (gameMode === "race" && raceRule === "ranked") ||
-                gameMode === "reverse"
+                gameMode === "reverse" ||
+                (gameMode === "multipleChoice" && choicePlayStyle === "full30")
             ) ||
             isLastRound
         ) {
@@ -994,7 +1018,7 @@
         if (!guess || !track) return false;
         if (guess.choiceId === "correct") return true;
         if (guess.trackId === track.trackId) return true;
-        if (gameMode === "multipleChoice") return isExactMatch(guess, track);
+        if (isChoiceMode) return isExactMatch(guess, track);
         if (matchRule === "song") return isTitleMatch(guess, track);
         if (matchRule === "artist") return isArtistMatch(guess, track);
         return isExactMatch(guess, track);
@@ -1116,7 +1140,7 @@
             loadedUrl = currentTrack.previewUrl;
 
             let extraRoundData = {};
-            if (gameMode === "multipleChoice") {
+            if (isChoiceMode) {
                 extraRoundData = {
                     choices: buildMultipleChoiceOptions(
                         currentTrack,
@@ -1466,10 +1490,7 @@
                 if (isGuessCorrect(g, currentTrack)) {
                     earned = POINTS[snippetIndex];
                     outcome = "correct";
-                } else if (
-                    gameMode !== "multipleChoice" &&
-                    matchRule === "exact"
-                ) {
+                } else if (!isChoiceMode && matchRule === "exact") {
                     if (isTitleMatch(g, currentTrack)) {
                         earned = Math.round(POINTS[snippetIndex] * 0.5);
                         outcome = "partial";
@@ -1798,7 +1819,18 @@
                 {:else if gameMode === "reverse"}
                     <span class="badge reverse-badge">
                         <Rewind size={12} />
-                        <span>Reverse Race</span>
+                        <span>
+                            {reverseInput === "choices"
+                                ? `Reverse (${round.choices?.length ?? choiceCount})`
+                                : "Reverse Race"}
+                        </span>
+                    </span>
+                {:else if gameMode === "multipleChoice" && choicePlayStyle === "full30"}
+                    <span class="badge choice-badge">
+                        <ListChecks size={12} />
+                        <span>
+                            30s ({round.choices?.length ?? choiceCount})
+                        </span>
                     </span>
                 {:else if gameMode === "yearGuess"}
                     <span class="badge year-badge">
@@ -1925,7 +1957,7 @@
                 </button>
             </div>
         {:else}
-            <!-- Speed Race & Reverse Race modes -->
+            <!-- Speed Race, Reverse Race & Full-30s Multiple Choice -->
             <div class="race-timer">
                 <div class="race-track">
                     {#key round?.playTrigger}
@@ -1996,7 +2028,7 @@
                         {:else if g?.status === "locked"}
                             <Lock size={13} />
                             <span>Locked</span>
-                        {:else if g?.status === "wrong"}
+                        {:else if g?.status === "wrong" || g?.status === "wrong_locked"}
                             <XCircle size={13} />
                             <span>Wrong</span>
                         {:else if g?.status === "skipped"}
@@ -2868,7 +2900,8 @@
         color: var(--muted);
     }
 
-    .pill.wrong {
+    .pill.wrong,
+    .pill.wrong_locked {
         background: rgba(239, 68, 68, 0.18);
         color: #f87171;
     }
