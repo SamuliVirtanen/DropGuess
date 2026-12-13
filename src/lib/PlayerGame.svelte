@@ -63,10 +63,6 @@
     let lastTrimmedQuery = "";
     let lastHapticKey = "";
 
-    // Guard against accidental taps while scrolling suggestions on mobile
-    let touchStartY = 0;
-    let touchMoved = false;
-
     // Track round number (not snippetIndex) so typed text persists across longer clips
     let lastRoundNumber = null;
 
@@ -306,23 +302,7 @@
         }, 450);
     }
 
-    function handleTouchStart(e) {
-        touchStartY = e.touches[0]?.clientY ?? 0;
-        touchMoved = false;
-    }
-
-    function handleTouchMove(e) {
-        const currentY = e.touches[0]?.clientY ?? 0;
-        if (Math.abs(currentY - touchStartY) > 8) {
-            touchMoved = true;
-        }
-    }
-
     async function selectTrack(track) {
-        if (touchMoved) {
-            touchMoved = false;
-            return;
-        }
         clearTimeout(blurTimer);
         resetSearchState();
         isSearchFocused = false;
@@ -337,10 +317,6 @@
     }
 
     async function selectChoice(option) {
-        if (touchMoved) {
-            touchMoved = false;
-            return;
-        }
         showSkipConfirm = false;
         hapticSelect();
         await submitGuess(roomCode, myId, {
@@ -441,7 +417,7 @@
                         <div class="race-track">
                             <div
                                 class="race-fill"
-                                style={`width: ${(raceElapsed / RACE_DURATION_S) * 100}%`}
+                                style={`transform: scaleX(${raceElapsed / RACE_DURATION_S})`}
                             ></div>
                         </div>
                         <span class="race-time">
@@ -494,12 +470,7 @@
                     </div>
                 </div>
             {:else if gameMode === "multipleChoice"}
-                <div
-                    class="choice-list"
-                    class:compact={choices.length > 8}
-                    ontouchstart={handleTouchStart}
-                    ontouchmove={handleTouchMove}
-                >
+                <div class="choice-list" class:compact={choices.length > 8}>
                     {#each choices as option, idx (option.id)}
                         <button
                             type="button"
@@ -585,11 +556,7 @@
                     {/if}
 
                     {#if suggestions.length > 0}
-                        <ul
-                            class="results"
-                            ontouchstart={handleTouchStart}
-                            ontouchmove={handleTouchMove}
-                        >
+                        <ul class="results">
                             {#each suggestions as track (track.trackId)}
                                 <li>
                                     <button
@@ -941,7 +908,7 @@
         color: #c084fc;
     }
 
-    /* Multiple Choice Buttons — flow naturally with page scroll (no inner scroll trap) */
+    /* Multiple Choice Buttons — flow naturally with page scroll */
     .choice-list {
         display: flex;
         flex-direction: column;
@@ -1103,10 +1070,11 @@
     }
 
     .race-fill {
+        width: 100%;
         height: 100%;
-        border-radius: 999px;
         background: linear-gradient(90deg, #facc15, #38bdf8);
-        transition: width 0.08s linear;
+        transform-origin: left center;
+        will-change: transform;
     }
 
     .race-time {

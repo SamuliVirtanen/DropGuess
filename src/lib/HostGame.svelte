@@ -1073,7 +1073,7 @@
                 <div class="race-track">
                     <div
                         class="race-fill"
-                        style={`width: ${(raceElapsed / RACE_DURATION_S) * 100}%`}
+                        style={`transform: scaleX(${raceElapsed / RACE_DURATION_S})`}
                     ></div>
                 </div>
                 <span class="race-time">
@@ -1298,10 +1298,12 @@
         inset: -20px;
         background-size: cover;
         background-position: center;
-        filter: blur(55px) saturate(1.4);
+        filter: blur(32px) saturate(1.3);
         opacity: 0.22;
         pointer-events: none;
         z-index: 0;
+        transform: translateZ(0);
+        will-change: transform;
     }
 
     .card > :not(.reveal-glow):not(.loading-overlay) {
@@ -1527,10 +1529,11 @@
     }
 
     .race-fill {
+        width: 100%;
         height: 100%;
-        border-radius: 999px;
         background: linear-gradient(90deg, #facc15, #38bdf8);
-        transition: width 0.08s linear;
+        transform-origin: left center;
+        will-change: transform;
     }
 
     .race-time {
