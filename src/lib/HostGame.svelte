@@ -79,6 +79,7 @@
 
     const trackKey = `dg_track_${roomCode}`;
     const statsKey = `dg_stats_${roomCode}`;
+    const SONG_META_CACHE_KEY = "dg_song_meta_v1";
 
     function portal(node) {
         if (typeof document !== "undefined") {
@@ -286,22 +287,63 @@
         }
     }
 
-    function parseCatalogSong(item) {
+    function loadSongMetaCache() {
+        try {
+            return JSON.parse(
+                localStorage.getItem(SONG_META_CACHE_KEY) || "{}",
+            );
+        } catch {
+            return {};
+        }
+    }
+
+    function saveSongMetaCache(cache) {
+        try {
+            const keys = Object.keys(cache);
+            if (keys.length > 600) {
+                for (const k of keys.slice(0, keys.length - 600)) {
+                    delete cache[k];
+                }
+            }
+            localStorage.setItem(SONG_META_CACHE_KEY, JSON.stringify(cache));
+        } catch {
+            // Ignore storage errors
+        }
+    }
+
+    function parseCatalogSong(item, metaCache = null) {
         if (item?.title && item?.artist) {
             return {
                 title: String(item.title).trim(),
                 artist: String(item.artist).trim(),
+                rawQuery: String(
+                    item.query || `${item.artist} - ${item.title}`,
+                ).trim(),
             };
         }
+
         const raw = String(item?.query || "").trim();
+        if (metaCache) {
+            const cached = metaCache[norm(raw)];
+            if (cached?.title && cached?.artist) {
+                return {
+                    title: cached.title,
+                    artist: cached.artist,
+                    rawQuery: raw,
+                };
+            }
+        }
+
         const parts = raw.split(/\s[-–—]\s/);
         if (parts.length > 1) {
             return {
                 artist: parts[0].trim(),
                 title: parts.slice(1).join(" - ").trim(),
+                rawQuery: raw,
             };
         }
-        return { title: raw, artist: "" };
+
+        return { title: raw, artist: "", rawQuery: raw };
     }
 
     function shuffleArray(list) {
@@ -313,50 +355,123 @@
         return arr;
     }
 
+    /**
+     * Builds a single shared list of Multiple Choice options from the local song catalog
+     * (zero extra API calls), matching the target track's language/region and genre.
+     * Saved onto `currentRound.choices` in Firebase so all players receive the exact same decoys.
+     */
     function buildMultipleChoiceOptions(
         track,
+        pickedEntry,
         filteredPool,
         fullCatalog,
         count,
     ) {
         const correctTitleNorm = norm(track.title);
-        const seenTitles = new Set([correctTitleNorm]);
+        const correctFullNorm = norm(`${track.artist} ${track.title}`);
+        const seenKeys = new Set([correctTitleNorm, correctFullNorm]);
+        const metaCache = loadSongMetaCache();
 
-        const options = [
-            {
-                id: "correct",
-                trackId: track.trackId,
-                title: track.title,
-                artist: track.artist,
-            },
-        ];
+        const targetRegion = pickedEntry?.region ?? null;
+        const targetGenre = pickedEntry?.genre ?? null;
+
+        // Tier 1: Exact same language/region AND same genre
+        const exactMatchPool = filteredPool.filter(
+            (s) =>
+                (!targetRegion || s.region === targetRegion) &&
+                (!targetGenre || s.genre === targetGenre),
+        );
+
+        // Tier 2: Same language/region OR same genre within active room filters
+        const partialMatchPool = filteredPool.filter(
+            (s) =>
+                (targetRegion && s.region === targetRegion) ||
+                (targetGenre && s.genre === targetGenre),
+        );
 
         const sources = [
+            shuffleArray(exactMatchPool),
+            shuffleArray(partialMatchPool),
             shuffleArray(filteredPool),
             shuffleArray(fullCatalog),
             shuffleArray(FALLBACK_CATALOG),
         ];
 
+        const decoys = [];
+
         for (const source of sources) {
             for (const entry of source) {
-                if (options.length >= count) break;
-                const parsed = parseCatalogSong(entry);
+                if (decoys.length >= count - 1) break;
+
+                const parsed = parseCatalogSong(entry, metaCache);
                 const titleKey = norm(parsed.title);
-                if (!parsed.title || !titleKey || seenTitles.has(titleKey)) {
+                const fullKey = norm(`${parsed.artist} ${parsed.title}`);
+
+                if (
+                    !parsed.title ||
+                    !titleKey ||
+                    seenKeys.has(titleKey) ||
+                    (fullKey && seenKeys.has(fullKey))
+                ) {
                     continue;
                 }
-                seenTitles.add(titleKey);
-                options.push({
-                    id: `opt_${options.length}_${Math.random().toString(36).slice(2, 6)}`,
+
+                seenKeys.add(titleKey);
+                if (fullKey) seenKeys.add(fullKey);
+
+                decoys.push({
+                    id: `opt_${decoys.length + 1}`,
                     trackId: null,
                     title: parsed.title,
                     artist: parsed.artist,
+                    rawQuery:
+                        parsed.rawQuery ||
+                        (parsed.artist
+                            ? `${parsed.artist} - ${parsed.title}`
+                            : parsed.title),
                 });
             }
-            if (options.length >= count) break;
+            if (decoys.length >= count - 1) break;
         }
 
-        return shuffleArray(options);
+        const allHaveArtist =
+            Boolean(track.artist?.trim()) &&
+            decoys.every((d) => Boolean(d.artist?.trim()));
+
+        if (allHaveArtist) {
+            return shuffleArray([
+                {
+                    id: "correct",
+                    trackId: track.trackId,
+                    title: track.title,
+                    artist: track.artist,
+                },
+                ...decoys.map(({ id, trackId, title, artist }) => ({
+                    id,
+                    trackId,
+                    title,
+                    artist,
+                })),
+            ]);
+        }
+
+        // Uniform single-line fallback so the correct option never stands out visually
+        return shuffleArray([
+            {
+                id: "correct",
+                trackId: track.trackId,
+                title: track.artist
+                    ? `${track.artist} - ${track.title}`
+                    : track.title,
+                artist: "",
+            },
+            ...decoys.map((d) => ({
+                id: d.id,
+                trackId: null,
+                title: d.rawQuery || d.title,
+                artist: "",
+            })),
+        ]);
     }
 
     function loadPlayerStats() {
@@ -940,6 +1055,7 @@
             }
 
             let track = null;
+            let pickedEntry = null;
             let resolvedYear = null;
 
             for (let attempt = 0; attempt < 5 && !track; attempt++) {
@@ -952,6 +1068,20 @@
 
                 const candidate = await searchStudioSong(pick.query);
                 if (!candidate) continue;
+
+                pickedEntry = pick;
+
+                if (candidate.title && candidate.artist && pick.query) {
+                    const cache = loadSongMetaCache();
+                    const key = norm(pick.query);
+                    if (key) {
+                        cache[key] = {
+                            title: candidate.title,
+                            artist: candidate.artist,
+                        };
+                        saveSongMetaCache(cache);
+                    }
+                }
 
                 if (gameMode === "yearGuess") {
                     const year = await resolveTrackReleaseYear(candidate);
@@ -980,6 +1110,7 @@
                 extraRoundData = {
                     choices: buildMultipleChoiceOptions(
                         currentTrack,
+                        pickedEntry,
                         filtered,
                         catalog,
                         choiceCount,

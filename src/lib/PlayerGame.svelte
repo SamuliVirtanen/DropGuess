@@ -104,6 +104,10 @@
     let gameMode = $derived(roomData?.meta?.settings?.gameMode ?? "classic");
     let raceRule = $derived(roomData?.meta?.settings?.raceRule ?? "ranked");
     let choices = $derived(round?.choices ?? []);
+    let showChoiceArtists = $derived(
+        choices.length > 0 &&
+            choices.every((opt) => Boolean(opt?.artist?.trim())),
+    );
     let bluffOptions = $derived(
         round?.reveal?.bluffOptions ?? round?.bluffOptions ?? [],
     );
@@ -757,6 +761,45 @@
                     </div>
                 </div>
 
+                {#if showProgress && gameMode === "multipleChoice"}
+                    <div class="status-list top-status">
+                        <h3>Players</h3>
+                        {#each players as p (p.id)}
+                            {@const g = guesses[p.id]}
+                            {@const isMe = p.id === myId}
+                            <div class="player-row" class:is-me={isMe}>
+                                <span class="p-name">
+                                    <span>{p.name}</span>
+                                    {#if isMe}
+                                        <span class="you-tag">You</span>
+                                    {/if}
+                                </span>
+                                <span class="pill {g?.status ?? 'thinking'}">
+                                    {#if g?.status === "correct"}
+                                        <CheckCircle2 size={13} />
+                                        <span>
+                                            {g.rank
+                                                ? `#${g.rank} `
+                                                : ""}+{g.pointsEarned}p
+                                        </span>
+                                    {:else if g?.status === "locked"}
+                                        <Lock size={13} />
+                                        <span>Locked</span>
+                                    {:else if g?.status === "wrong"}
+                                        <XCircle size={13} />
+                                        <span>Wrong</span>
+                                    {:else if g?.status === "skipped"}
+                                        <MinusCircle size={13} />
+                                        <span>Skip</span>
+                                    {:else}
+                                        <span>...</span>
+                                    {/if}
+                                </span>
+                            </div>
+                        {/each}
+                    </div>
+                {/if}
+
                 {#if myGuess.reveal.albumArt}
                     <AlbumCover
                         src={myGuess.reveal.albumArt}
@@ -977,7 +1020,7 @@
                             </span>
                             <div class="choice-copy">
                                 <strong>{option.title}</strong>
-                                {#if option.artist}
+                                {#if showChoiceArtists && option.artist}
                                     <span>{option.artist}</span>
                                 {/if}
                             </div>
@@ -1096,7 +1139,7 @@
                 </button>
             {/if}
         {/if}
-        {#if showProgress}
+        {#if showProgress && !(myGuess?.status === "correct" && myGuess?.reveal && gameMode === "multipleChoice")}
             <div
                 class="status-list"
                 class:mobile-hidden={isSearchFocused &&
@@ -1378,6 +1421,51 @@
                 <ExternalLink size={13} />
             </a>
 
+            {#if gameMode === "multipleChoice"}
+                <div class="my-score">
+                    Total Score: <strong>{myScore}p</strong>
+                </div>
+
+                <div class="leaderboard">
+                    <h3>Scores</h3>
+                    {#each players as p, i (p.id)}
+                        {@const g = guesses[p.id]}
+                        {@const isMe = p.id === myId}
+                        <div class="lb-row rank-{i + 1}" class:is-me={isMe}>
+                            <div class="lb-left-col">
+                                <span class="lb-name">
+                                    <span class="rank">
+                                        {#if i === 0}
+                                            <Crown size={14} />
+                                        {:else}
+                                            #{i + 1}
+                                        {/if}
+                                    </span>
+                                    <span class="lb-player-text">{p.name}</span>
+                                    {#if isMe}
+                                        <span class="you-tag">You</span>
+                                    {/if}
+                                </span>
+                            </div>
+                            <div class="lb-end">
+                                {#if g?.outcome === "correct"}
+                                    <span class="mini-delta correct">
+                                        +{g.pointsEarned}p
+                                    </span>
+                                {:else if g?.outcome === "partial"}
+                                    <span class="mini-delta partial">
+                                        +{g.pointsEarned}p
+                                    </span>
+                                {:else if g?.outcome === "wrong"}
+                                    <span class="mini-delta wrong">0p</span>
+                                {/if}
+                                <strong class="lb-pts">{p.score}p</strong>
+                            </div>
+                        </div>
+                    {/each}
+                </div>
+            {/if}
+
             {#if gameMode === "bluff" && bluffOptions.length > 0}
                 <div class="reveal-choices">
                     <h3>Bluffs & Votes</h3>
@@ -1448,7 +1536,7 @@
                             >
                                 <div class="choice-copy">
                                     <strong>{option.title}</strong>
-                                    {#if option.artist}
+                                    {#if showChoiceArtists && option.artist}
                                         <span>{option.artist}</span>
                                     {/if}
                                 </div>
@@ -1463,53 +1551,57 @@
                 </div>
             {/if}
 
-            <div class="my-score">Total Score: <strong>{myScore}p</strong></div>
+            {#if gameMode !== "multipleChoice"}
+                <div class="my-score">
+                    Total Score: <strong>{myScore}p</strong>
+                </div>
 
-            <div class="leaderboard">
-                <h3>Scores</h3>
-                {#each players as p, i (p.id)}
-                    {@const g = guesses[p.id]}
-                    {@const isMe = p.id === myId}
-                    <div class="lb-row rank-{i + 1}" class:is-me={isMe}>
-                        <div class="lb-left-col">
-                            <span class="lb-name">
-                                <span class="rank">
-                                    {#if i === 0}
-                                        <Crown size={14} />
-                                    {:else}
-                                        #{i + 1}
+                <div class="leaderboard">
+                    <h3>Scores</h3>
+                    {#each players as p, i (p.id)}
+                        {@const g = guesses[p.id]}
+                        {@const isMe = p.id === myId}
+                        <div class="lb-row rank-{i + 1}" class:is-me={isMe}>
+                            <div class="lb-left-col">
+                                <span class="lb-name">
+                                    <span class="rank">
+                                        {#if i === 0}
+                                            <Crown size={14} />
+                                        {:else}
+                                            #{i + 1}
+                                        {/if}
+                                    </span>
+                                    <span class="lb-player-text">{p.name}</span>
+                                    {#if isMe}
+                                        <span class="you-tag">You</span>
                                     {/if}
                                 </span>
-                                <span class="lb-player-text">{p.name}</span>
-                                {#if isMe}
-                                    <span class="you-tag">You</span>
+                                {#if gameMode === "yearGuess" && typeof g?.year === "number"}
+                                    <span class="lb-sub">
+                                        {g.year} ({g.yearDiff === 0
+                                            ? "Exact!"
+                                            : `${g.yearDiff}y off`})
+                                    </span>
                                 {/if}
-                            </span>
-                            {#if gameMode === "yearGuess" && typeof g?.year === "number"}
-                                <span class="lb-sub">
-                                    {g.year} ({g.yearDiff === 0
-                                        ? "Exact!"
-                                        : `${g.yearDiff}y off`})
-                                </span>
-                            {/if}
+                            </div>
+                            <div class="lb-end">
+                                {#if g?.outcome === "correct"}
+                                    <span class="mini-delta correct">
+                                        +{g.pointsEarned}p
+                                    </span>
+                                {:else if g?.outcome === "partial"}
+                                    <span class="mini-delta partial">
+                                        +{g.pointsEarned}p
+                                    </span>
+                                {:else if g?.outcome === "wrong"}
+                                    <span class="mini-delta wrong">0p</span>
+                                {/if}
+                                <strong class="lb-pts">{p.score}p</strong>
+                            </div>
                         </div>
-                        <div class="lb-end">
-                            {#if g?.outcome === "correct"}
-                                <span class="mini-delta correct">
-                                    +{g.pointsEarned}p
-                                </span>
-                            {:else if g?.outcome === "partial"}
-                                <span class="mini-delta partial">
-                                    +{g.pointsEarned}p
-                                </span>
-                            {:else if g?.outcome === "wrong"}
-                                <span class="mini-delta wrong">0p</span>
-                            {/if}
-                            <strong class="lb-pts">{p.score}p</strong>
-                        </div>
-                    </div>
-                {/each}
-            </div>
+                    {/each}
+                </div>
+            {/if}
         </div>
     {/if}
 
@@ -2668,6 +2760,12 @@
         margin-top: 0.5rem;
         padding-top: 0.75rem;
         border-top: 1px solid var(--border);
+    }
+
+    .status-list.top-status {
+        margin-top: 0.1rem;
+        padding-top: 0;
+        border-top: none;
     }
 
     .status-list h3 {
