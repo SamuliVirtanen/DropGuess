@@ -11,6 +11,9 @@
         Crown,
         ExternalLink,
         CheckCircle2,
+        XCircle,
+        X,
+        AlertCircle,
         Lock,
         MinusCircle,
         Zap,
@@ -34,6 +37,7 @@
         updateGuess,
     } from "./roomService.js";
     import { loadSongCatalog, filterSongs } from "./songCatalog.js";
+    import { enableWakeLock } from "./wakeAndAudio.js";
     import SnippetProgress from "./SnippetProgress.svelte";
     import AlbumCover from "./AlbumCover.svelte";
 
@@ -41,20 +45,57 @@
 
     const BREAKPOINTS = [1, 2, 4, 8, 15, 30];
     const POINTS = [1000, 800, 600, 400, 200, 100];
+    const RACE_DURATION_S = 30;
 
     const trackKey = `dg_track_${roomCode}`;
+    const statsKey = `dg_stats_${roomCode}`;
+
+    function portal(node) {
+        if (typeof document !== "undefined") {
+            document.body.appendChild(node);
+        }
+        return {
+            destroy() {
+                if (node.parentNode) {
+                    node.parentNode.removeChild(node);
+                }
+            },
+        };
+    }
+
+    function isAppleMobileDevice() {
+        if (typeof navigator === "undefined") return false;
+        const ua = navigator.userAgent || "";
+        const isClassicIos = /iPad|iPhone|iPod/.test(ua);
+        // iPadOS 13+ identifies as Macintosh in Safari, but exposes multi-touch points
+        const isIpadOs =
+            (navigator.platform === "MacIntel" || /Macintosh/.test(ua)) &&
+            (navigator.maxTouchPoints ?? 0) > 1;
+        return isClassicIos || isIpadOs;
+    }
+
     let currentTrack = $state(
         JSON.parse(localStorage.getItem(trackKey) || "null"),
     );
     let loadedUrl = $state("");
     let isLoadingTrack = $state(false);
+    let loadError = $state("");
+    let failedRoundNum = $state(1);
     let isPlayingClip = $state(false);
+    let raceElapsed = $state(0);
+
     let clipTimer;
     let autoReplayTimer;
     let autoAdvanceTimer;
     let autoNextSongTimer;
     let usedSongs = $state([]);
     let pendingAction = $state(null); // 'next' | 'reveal' | 'newSong' | null
+
+    let showIosAudioTip = $state(
+        typeof localStorage !== "undefined" &&
+            isAppleMobileDevice() &&
+            localStorage.getItem("dg_hide_ios_tip") !== "1",
+    );
 
     const savedVol = parseFloat(localStorage.getItem("dg_volume"));
     let volume = $state(Number.isFinite(savedVol) ? savedVol : 0.8);
@@ -100,6 +141,162 @@
         connectedPlayers.length > 0 && pendingPlayers.length === 0,
     );
 
+    function dismissIosTip() {
+        showIosAudioTip = false;
+        try {
+            localStorage.setItem("dg_hide_ios_tip", "1");
+        } catch {
+            // Ignore storage errors
+        }
+    }
+
+    function loadPlayerStats() {
+        try {
+            return JSON.parse(localStorage.getItem(statsKey) || "{}");
+        } catch {
+            return {};
+        }
+    }
+
+    function savePlayerStats(stats) {
+        try {
+            localStorage.setItem(statsKey, JSON.stringify(stats));
+        } catch {
+            // Ignore storage errors
+        }
+    }
+
+    function recordRoundStats(roundGuesses) {
+        const stats = loadPlayerStats();
+        const roundStart = round?.playTrigger ?? 0;
+
+        for (const p of players) {
+            const g = roundGuesses[p.id];
+            const entry = stats[p.id] || {
+                correct: 0,
+                partial: 0,
+                streak: 0,
+                bestStreak: 0,
+                bestSnippet: null,
+                fastestRaceMs: null,
+            };
+
+            if (g?.outcome === "correct") {
+                entry.correct += 1;
+                entry.streak += 1;
+                entry.bestStreak = Math.max(entry.bestStreak, entry.streak);
+
+                if (
+                    gameMode === "classic" &&
+                    typeof g.snippetIndex === "number"
+                ) {
+                    if (
+                        entry.bestSnippet === null ||
+                        g.snippetIndex < entry.bestSnippet
+                    ) {
+                        entry.bestSnippet = g.snippetIndex;
+                    }
+                } else if (gameMode === "race" && g.submittedAt && roundStart) {
+                    const elapsedMs = Math.max(200, g.submittedAt - roundStart);
+                    if (
+                        entry.fastestRaceMs === null ||
+                        elapsedMs < entry.fastestRaceMs
+                    ) {
+                        entry.fastestRaceMs = elapsedMs;
+                    }
+                }
+            } else if (g?.outcome === "partial") {
+                entry.partial += 1;
+                entry.streak = 0;
+            } else {
+                entry.streak = 0;
+            }
+
+            stats[p.id] = entry;
+        }
+
+        savePlayerStats(stats);
+    }
+
+    function buildEndHighlights() {
+        const stats = loadPlayerStats();
+        const badges = {};
+
+        let fastestPlayerId = null;
+        let fastestValue = Infinity;
+        let fastestLabel = "";
+
+        let streakPlayerId = null;
+        let topStreak = 2; // Require at least 3 in a row for streak badge
+
+        let sharpPlayerId = null;
+        let topCorrect = 1;
+
+        let closePlayerId = null;
+        let topPartial = 0;
+
+        for (const p of players) {
+            const s = stats[p.id];
+            if (!s) continue;
+
+            if (
+                gameMode === "classic" &&
+                s.bestSnippet !== null &&
+                s.bestSnippet < fastestValue
+            ) {
+                fastestValue = s.bestSnippet;
+                fastestPlayerId = p.id;
+                fastestLabel = `${BREAKPOINTS[s.bestSnippet]}s Clip Wonder`;
+            } else if (
+                gameMode === "race" &&
+                s.fastestRaceMs !== null &&
+                s.fastestRaceMs < fastestValue
+            ) {
+                fastestValue = s.fastestRaceMs;
+                fastestPlayerId = p.id;
+                fastestLabel = `Fastest: ${(s.fastestRaceMs / 1000).toFixed(1)}s`;
+            }
+
+            if (s.bestStreak > topStreak) {
+                topStreak = s.bestStreak;
+                streakPlayerId = p.id;
+            }
+
+            if (s.correct > topCorrect) {
+                topCorrect = s.correct;
+                sharpPlayerId = p.id;
+            }
+
+            if (s.partial > topPartial) {
+                topPartial = s.partial;
+                closePlayerId = p.id;
+            }
+        }
+
+        if (fastestPlayerId && fastestLabel) {
+            badges[fastestPlayerId] = fastestLabel;
+        }
+        if (streakPlayerId && !badges[streakPlayerId]) {
+            badges[streakPlayerId] = `${topStreak}x Streak`;
+        }
+        if (sharpPlayerId && !badges[sharpPlayerId]) {
+            badges[sharpPlayerId] = `${topCorrect}/${totalRounds} Exact`;
+        }
+        if (closePlayerId && !badges[closePlayerId]) {
+            badges[closePlayerId] = `Close Call (${topPartial})`;
+        }
+
+        // Fill in clean accuracy summary for remaining players with at least 1 correct
+        for (const p of players) {
+            const s = stats[p.id];
+            if (!badges[p.id] && s?.correct > 0) {
+                badges[p.id] = `${s.correct}/${totalRounds} Exact`;
+            }
+        }
+
+        return { badges };
+    }
+
     $effect(() => {
         setVolume(volume);
     });
@@ -120,6 +317,35 @@
     // Cleanup timers on unmount
     $effect(() => {
         return () => clearAllTimers();
+    });
+
+    // Live 30s progress bar in Speed Race mode
+    $effect(() => {
+        if (
+            gameMode !== "race" ||
+            phase !== "guessing" ||
+            !round?.playTrigger
+        ) {
+            raceElapsed = 0;
+            return;
+        }
+
+        const startTs = round.playTrigger;
+        let rafId;
+
+        const tick = () => {
+            const elapsed = Math.min(
+                RACE_DURATION_S,
+                Math.max(0, (Date.now() - startTs) / 1000),
+            );
+            raceElapsed = elapsed;
+            if (elapsed < RACE_DURATION_S) {
+                rafId = requestAnimationFrame(tick);
+            }
+        };
+
+        tick();
+        return () => cancelAnimationFrame(rafId);
     });
 
     // Live guess evaluation
@@ -170,7 +396,10 @@
                     });
                 }
             } else if (gameMode === "race") {
-                updateGuess(roomCode, pid, { status: "wrong" });
+                updateGuess(roomCode, pid, {
+                    status: "wrong",
+                    wrongAt: Date.now(),
+                });
             }
         }
     });
@@ -211,7 +440,6 @@
         }
 
         clearTimeout(autoNextSongTimer);
-        // Let the current song play out before starting the next round
         autoNextSongTimer = setTimeout(() => {
             handleNextRound();
         }, 12000);
@@ -335,15 +563,24 @@
     }
 
     async function loadAndStartRound(targetRoundNum) {
+        enableWakeLock();
         clearAllTimers();
         isPlayingClip = false;
         stopAudio();
         isLoadingTrack = true;
+        loadError = "";
+        failedRoundNum = targetRoundNum;
         evaluatedSubmissions.clear();
 
         try {
             const catalog = await loadSongCatalog();
             const filtered = filterSongs(roomData?.meta?.settings, catalog);
+            if (!filtered.length) {
+                throw new Error(
+                    "No songs match the selected region/genre filters.",
+                );
+            }
+
             let track = null;
 
             for (let attempt = 0; attempt < 5 && !track; attempt++) {
@@ -357,10 +594,11 @@
                 track = await searchStudioSong(pick.query);
             }
 
-            if (!track)
+            if (!track) {
                 throw new Error(
-                    "Could not find a playable studio track on iTunes",
+                    "Could not load a song preview right now. Tap Try Again.",
                 );
+            }
 
             currentTrack = track;
             await loadTrack(currentTrack.previewUrl);
@@ -377,6 +615,8 @@
             }
         } catch (err) {
             console.error("Failed to load round:", err);
+            loadError =
+                err?.message || "Could not load song preview. Tap Try Again.";
         } finally {
             isLoadingTrack = false;
         }
@@ -393,6 +633,7 @@
     }
 
     async function handleReplay() {
+        enableWakeLock();
         if (await ensureAudioLoaded()) {
             await triggerReplay(roomCode);
             if (gameMode === "race") {
@@ -406,6 +647,7 @@
     }
 
     async function handleNextSnippet() {
+        enableWakeLock();
         clearTimeout(autoReplayTimer);
         clearTimeout(autoAdvanceTimer);
 
@@ -448,27 +690,63 @@
         isPlayingClip = false;
 
         const updatedPlayers = {};
+        const updatedGuesses = {};
+
         for (const p of players) {
             const g = guesses[p.id];
             let earned = 0;
+            let outcome = "timeout";
+            let partialType = null;
 
             if (firstWinnerId) {
-                earned = p.id === firstWinnerId ? 1000 : 0;
+                if (p.id === firstWinnerId) {
+                    earned = 1000;
+                    outcome = "correct";
+                } else if (g?.status === "skipped") {
+                    outcome = "skipped";
+                } else if (g?.title) {
+                    outcome = "wrong";
+                }
             } else if (g?.status === "correct") {
                 earned = g.pointsEarned ?? 0;
+                outcome = "correct";
+            } else if (g?.status === "skipped") {
+                outcome = "skipped";
             } else if (gameMode === "classic" && g?.status === "locked") {
                 if (isGuessCorrect(g, currentTrack)) {
                     earned = POINTS[snippetIndex];
+                    outcome = "correct";
                 } else if (matchRule === "exact") {
                     if (isTitleMatch(g, currentTrack)) {
                         earned = Math.round(POINTS[snippetIndex] * 0.5);
+                        outcome = "partial";
+                        partialType = "song";
                     } else if (isArtistMatch(g, currentTrack)) {
                         earned = Math.round(POINTS[snippetIndex] * 0.3);
+                        outcome = "partial";
+                        partialType = "artist";
+                    } else {
+                        outcome = "wrong";
                     }
+                } else {
+                    outcome = "wrong";
                 }
+            } else if (g?.title) {
+                outcome = "wrong";
             }
+
             updatedPlayers[p.id] = { score: p.score + earned };
+            updatedGuesses[p.id] = {
+                status: outcome,
+                outcome,
+                pointsEarned: earned,
+                partialType,
+                snippetIndex: g?.snippetIndex ?? snippetIndex,
+                submittedAt: g?.submittedAt ?? Date.now(),
+            };
         }
+
+        recordRoundStats(updatedGuesses);
 
         const winnerName = firstWinnerId
             ? (players.find((p) => p.id === firstWinnerId)?.name ?? null)
@@ -484,11 +762,21 @@
                 winnerName,
             },
             updatedPlayers,
+            updatedGuesses,
         );
 
         if (await ensureAudioLoaded()) {
             continueToLoop();
         }
+    }
+
+    async function handleFinishGame() {
+        clearAllTimers();
+        stopAudio();
+        const highlights = buildEndHighlights();
+        localStorage.removeItem(trackKey);
+        localStorage.removeItem(statsKey);
+        await finishGame(roomCode, highlights);
     }
 </script>
 
@@ -528,6 +816,40 @@
         />
         <span class="vol-pct">{Math.round(volume * 100)}%</span>
     </div>
+
+    {#if showIosAudioTip}
+        <div class="ios-tip" transition:fade={{ duration: 120 }}>
+            <span>
+                On iPhone/iPad, turn off Silent Mode so game audio can play.
+            </span>
+            <button
+                type="button"
+                class="tip-close"
+                onclick={dismissIosTip}
+                aria-label="Dismiss tip"
+            >
+                <X size={13} />
+            </button>
+        </div>
+    {/if}
+
+    {#if loadError}
+        <div class="error-banner" in:fade={{ duration: 140 }}>
+            <div class="error-top">
+                <AlertCircle size={17} />
+                <span>{loadError}</span>
+            </div>
+            <button
+                type="button"
+                class="btn primary compact"
+                onclick={() => loadAndStartRound(failedRoundNum)}
+                disabled={isLoadingTrack}
+            >
+                <RotateCcw size={14} />
+                <span>Try Again</span>
+            </button>
+        </div>
+    {/if}
 
     {#if !round}
         <div class="idle-state">
@@ -614,6 +936,18 @@
             </div>
         {:else}
             <!-- Speed Race mode -->
+            <div class="race-timer">
+                <div class="race-track">
+                    <div
+                        class="race-fill"
+                        style={`width: ${(raceElapsed / RACE_DURATION_S) * 100}%`}
+                    ></div>
+                </div>
+                <span class="race-time">
+                    {Math.max(0, Math.ceil(RACE_DURATION_S - raceElapsed))}s
+                </span>
+            </div>
+
             <div class="controls">
                 <button
                     class="btn secondary"
@@ -625,7 +959,7 @@
                 </button>
                 <button
                     class="btn primary"
-                    onclick={() => handleReveal()}
+                    onclick={requestReveal}
                     disabled={isLoadingTrack}
                 >
                     <Eye size={16} />
@@ -658,6 +992,9 @@
                         {:else if g?.status === "locked"}
                             <Lock size={13} />
                             <span>Locked</span>
+                        {:else if g?.status === "wrong"}
+                            <XCircle size={13} />
+                            <span>Wrong</span>
                         {:else if g?.status === "skipped"}
                             <MinusCircle size={13} />
                             <span>Skip</span>
@@ -700,34 +1037,61 @@
             <div class="status-list">
                 <h3>Scores</h3>
                 {#each players as p, i (p.id)}
+                    {@const g = guesses[p.id]}
                     <div
                         class="player-row rank-{i + 1}"
                         animate:flip={{ duration: 300 }}
                     >
-                        <span class="name">
-                            <span class="rank">
-                                {#if i === 0}
-                                    <Crown size={15} />
-                                {:else}
-                                    #{i + 1}
-                                {/if}
+                        <div class="player-info-col">
+                            <span class="name">
+                                <span class="rank">
+                                    {#if i === 0}
+                                        <Crown size={15} />
+                                    {:else}
+                                        #{i + 1}
+                                    {/if}
+                                </span>
+                                {p.name}
                             </span>
-                            {p.name}
-                        </span>
-                        <strong class="pts">{p.score}p</strong>
+                            {#if (g?.outcome === "wrong" || g?.outcome === "partial") && g?.title}
+                                <span class="guessed-sub">
+                                    Guessed: {g.title}{g.artist
+                                        ? ` — ${g.artist}`
+                                        : ""}
+                                </span>
+                            {/if}
+                        </div>
+
+                        <div class="score-end">
+                            {#if g?.outcome === "correct"}
+                                <span class="pill correct">
+                                    <CheckCircle2 size={12} />
+                                    <span>+{g.pointsEarned}p</span>
+                                </span>
+                            {:else if g?.outcome === "partial"}
+                                <span class="pill partial">
+                                    <CheckCircle2 size={12} />
+                                    <span>+{g.pointsEarned}p</span>
+                                </span>
+                            {:else if g?.outcome === "wrong"}
+                                <span class="pill wrong">
+                                    <XCircle size={12} />
+                                    <span>Wrong</span>
+                                </span>
+                            {:else if g?.outcome === "skipped"}
+                                <span class="pill skipped">
+                                    <MinusCircle size={12} />
+                                    <span>Skip</span>
+                                </span>
+                            {/if}
+                            <strong class="pts">{p.score}p</strong>
+                        </div>
                     </div>
                 {/each}
             </div>
 
             {#if isLastRound}
-                <button
-                    class="btn primary"
-                    onclick={() => {
-                        clearAllTimers();
-                        stopAudio();
-                        finishGame(roomCode);
-                    }}
-                >
+                <button class="btn primary" onclick={handleFinishGame}>
                     <span>Finish</span>
                 </button>
             {:else}
@@ -746,22 +1110,24 @@
     {/if}
 
     {#if pendingAction}
-        <div class="modal-backdrop" transition:fade={{ duration: 120 }}>
+        <div
+            class="modal-backdrop"
+            use:portal
+            transition:fade={{ duration: 120 }}
+        >
             <div
                 class="modal"
                 transition:scale={{ duration: 150, start: 0.96 }}
             >
-                <h3>
-                    {pendingAction === "newSong" ? "New Song?" : "Continue?"}
-                </h3>
+                <h3>Are you sure?</h3>
                 <p>
                     {#if pendingAction === "newSong"}
                         Swap to a different song for this round? Current guesses
                         will be cleared.
                     {:else}
                         {pendingPlayers.length === 1
-                            ? `${pendingPlayers[0].name} hasn't answered.`
-                            : `${pendingPlayers.length} players haven't answered.`}
+                            ? `${pendingPlayers[0].name} hasn't answered yet.`
+                            : `${pendingPlayers.length} players haven't answered yet.`}
                     {/if}
                 </p>
                 <div class="modal-actions">
@@ -863,6 +1229,55 @@
         color: var(--text);
     }
 
+    .ios-tip {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 0.5rem;
+        padding: 0.45rem 0.75rem;
+        border-radius: 10px;
+        background: rgba(56, 189, 248, 0.08);
+        border: 1px solid rgba(56, 189, 248, 0.22);
+        color: var(--muted);
+        font-size: 0.75rem;
+        line-height: 1.3;
+    }
+
+    .tip-close {
+        border: none;
+        background: transparent;
+        color: var(--muted);
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        padding: 0.2rem;
+        cursor: pointer;
+        flex-shrink: 0;
+    }
+
+    .tip-close:hover {
+        color: var(--text);
+    }
+
+    .error-banner {
+        display: flex;
+        flex-direction: column;
+        gap: 0.6rem;
+        padding: 0.8rem 0.95rem;
+        border-radius: 12px;
+        background: rgba(239, 68, 68, 0.14);
+        border: 1px solid rgba(239, 68, 68, 0.35);
+        color: #f87171;
+        font-size: 0.85rem;
+        font-weight: 600;
+    }
+
+    .error-top {
+        display: flex;
+        align-items: center;
+        gap: 0.5rem;
+    }
+
     .idle-state {
         display: flex;
         flex-direction: column;
@@ -945,6 +1360,36 @@
         color: #facc15;
     }
 
+    .race-timer {
+        display: flex;
+        align-items: center;
+        gap: 0.65rem;
+    }
+
+    .race-track {
+        flex: 1;
+        height: 7px;
+        border-radius: 999px;
+        background: var(--surface-2);
+        overflow: hidden;
+    }
+
+    .race-fill {
+        height: 100%;
+        border-radius: 999px;
+        background: linear-gradient(90deg, #facc15, #38bdf8);
+        transition: width 0.08s linear;
+    }
+
+    .race-time {
+        font-size: 0.76rem;
+        font-weight: 700;
+        color: var(--muted);
+        min-width: 28px;
+        text-align: right;
+        font-variant-numeric: tabular-nums;
+    }
+
     .winner-banner {
         display: inline-flex;
         align-items: center;
@@ -976,6 +1421,7 @@
         display: flex;
         flex-direction: column;
         gap: 0.5rem;
+        text-align: left;
     }
 
     .status-list h3 {
@@ -990,11 +1436,35 @@
         display: flex;
         justify-content: space-between;
         align-items: center;
+        gap: 0.6rem;
         background: rgba(7, 11, 20, 0.65);
         border: 1px solid var(--border);
         padding: 0.72rem 0.95rem;
         border-radius: 12px;
         font-size: 0.92rem;
+    }
+
+    .player-info-col {
+        display: flex;
+        flex-direction: column;
+        min-width: 0;
+    }
+
+    .guessed-sub {
+        font-size: 0.74rem;
+        color: var(--muted);
+        margin-top: 0.15rem;
+        padding-left: 1.9rem;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
+
+    .score-end {
+        display: flex;
+        align-items: center;
+        gap: 0.5rem;
+        flex-shrink: 0;
     }
 
     .player-row.rank-1 {
@@ -1039,6 +1509,8 @@
     .pts {
         color: var(--accent);
         font-size: 0.9rem;
+        min-width: 44px;
+        text-align: right;
     }
 
     .pill {
@@ -1051,10 +1523,14 @@
         border-radius: 999px;
     }
 
-    .pill.thinking,
-    .pill.wrong {
+    .pill.thinking {
         background: var(--surface-2);
         color: var(--muted);
+    }
+
+    .pill.wrong {
+        background: rgba(239, 68, 68, 0.18);
+        color: #f87171;
     }
 
     .pill.locked {
@@ -1072,6 +1548,11 @@
         color: #4ade80;
     }
 
+    .pill.partial {
+        background: rgba(250, 204, 21, 0.18);
+        color: #facc15;
+    }
+
     .reveal {
         display: flex;
         flex-direction: column;
@@ -1084,15 +1565,6 @@
         margin: 0.25rem 0 0;
         font-size: 1.3rem;
         letter-spacing: -0.3px;
-    }
-
-    .cover {
-        width: 184px;
-        height: 184px;
-        border-radius: 16px;
-        object-fit: cover;
-        border: 1px solid rgba(255, 255, 255, 0.15);
-        box-shadow: 0 16px 36px rgba(0, 0, 0, 0.55);
     }
 
     .artist {
@@ -1119,13 +1591,17 @@
     .modal-backdrop {
         position: fixed;
         inset: 0;
+        width: 100vw;
+        height: 100dvh;
         background: rgba(4, 7, 14, 0.8);
         backdrop-filter: blur(6px);
+        -webkit-backdrop-filter: blur(6px);
         display: flex;
         align-items: center;
         justify-content: center;
         padding: 1rem;
-        z-index: 50;
+        z-index: 9999;
+        overflow-y: auto;
     }
 
     .modal {
@@ -1135,6 +1611,7 @@
         padding: 1.5rem;
         max-width: 340px;
         width: 100%;
+        margin: auto;
         display: flex;
         flex-direction: column;
         gap: 0.75rem;

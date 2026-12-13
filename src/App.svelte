@@ -11,6 +11,8 @@
     SlidersHorizontal,
     Crown,
     RotateCcw,
+    X,
+    Sparkles,
   } from "lucide-svelte";
   import {
     createRoom,
@@ -19,6 +21,7 @@
     startGame,
     reconnectToRoom,
     leaveRoomDb,
+    kickPlayer,
     deleteRoom,
     updateRoomSettings,
     resetToLobby,
@@ -32,8 +35,29 @@
     filterSongs,
   } from "./lib/songCatalog.js";
   import { stopAudio } from "./lib/audioPlayer.js";
+  import {
+    getInviteRoomFromUrl,
+    saveActiveSession,
+    loadActiveSession,
+    clearActiveSession,
+  } from "./lib/sessionStorage.js";
+  import { enableWakeLock, disableWakeLock } from "./lib/wakeAndAudio.js";
   import HostGame from "./lib/HostGame.svelte";
   import PlayerGame from "./lib/PlayerGame.svelte";
+  import QrCode from "./lib/QrCode.svelte";
+
+  function portal(node) {
+    if (typeof document !== "undefined") {
+      document.body.appendChild(node);
+    }
+    return {
+      destroy() {
+        if (node.parentNode) {
+          node.parentNode.removeChild(node);
+        }
+      },
+    };
+  }
 
   const myId =
     localStorage.getItem("dg_id") ||
@@ -74,14 +98,39 @@
     }
   }
 
-  let role = $state(localStorage.getItem("dg_role") || null);
-  let roomCode = $state(localStorage.getItem("dg_room") || "");
+  // Check for ?room=XXXX invite link first, otherwise restore active session
+  const inviteRoomCode = getInviteRoomFromUrl();
+  const existingSession = loadActiveSession();
+  const hasDifferentInvite =
+    Boolean(inviteRoomCode) && existingSession?.roomCode !== inviteRoomCode;
+
+  if (hasDifferentInvite) {
+    clearActiveSession();
+    localStorage.removeItem("dg_room");
+    localStorage.removeItem("dg_role");
+  }
+
+  const initialSession = hasDifferentInvite ? null : existingSession;
+  const savedPlayerName =
+    initialSession?.playerName || localStorage.getItem("dg_player_name") || "";
+
+  let role = $state(
+    initialSession?.role ||
+      (!hasDifferentInvite ? localStorage.getItem("dg_role") : null) ||
+      null,
+  );
+  let roomCode = $state(
+    initialSession?.roomCode ||
+      (!hasDifferentInvite ? localStorage.getItem("dg_room") : "") ||
+      "",
+  );
   let roomData = $state(null);
   let catalog = $state(FALLBACK_CATALOG);
 
-  let joinCodeInput = $state("");
-  let playerNameInput = $state("");
-  let hostNameInput = $state("");
+  let joinCodeInput = $state(inviteRoomCode || "");
+  let playerNameInput = $state(savedPlayerName);
+  let hostNameInput = $state(savedPlayerName);
+  let playerNameEl = $state(null);
   let errorMsg = $state("");
   let isLoading = $state(false);
   let copied = $state(false);
@@ -93,6 +142,32 @@
     });
   });
 
+  // Focus the name input automatically when arriving via a QR code / invite link
+  $effect(() => {
+    if (!roomCode && inviteRoomCode && playerNameEl) {
+      playerNameEl.focus();
+    }
+  });
+
+  // Keep screen awake while in a room (and retry on first tap if browser required a gesture)
+  $effect(() => {
+    if (!roomCode) {
+      disableWakeLock();
+      return;
+    }
+
+    enableWakeLock();
+    const reassertWakeLock = () => enableWakeLock();
+    window.addEventListener("pointerdown", reassertWakeLock, { passive: true });
+    window.addEventListener("keydown", reassertWakeLock, { passive: true });
+
+    return () => {
+      window.removeEventListener("pointerdown", reassertWakeLock);
+      window.removeEventListener("keydown", reassertWakeLock);
+      disableWakeLock();
+    };
+  });
+
   let players = $derived(
     roomData?.players
       ? Object.entries(roomData.players).map(([id, data]) => ({ id, ...data }))
@@ -102,6 +177,7 @@
   let connectedPlayers = $derived(players.filter((p) => p.connected));
   let rankedPlayers = $derived([...players].sort((a, b) => b.score - a.score));
   let gameStatus = $derived(roomData?.meta?.status ?? "lobby");
+  let finalBadges = $derived(roomData?.meta?.highlights?.badges ?? {});
   let isHostPlaying = $derived(
     role === "host" && Boolean(roomData?.players?.[myId]),
   );
@@ -133,23 +209,38 @@
         }
         return;
       }
+
+      if (role === "player" && (!data.players || !data.players[myId])) {
+        clearLocalSession();
+        errorMsg = "You were removed from the room.";
+        return;
+      }
+
       roomData = data;
     });
 
     return () => unsubscribe();
   });
 
+  // Only reacts to roomCode and role changes (not keystrokes in playerNameInput)
   $effect(() => {
     if (roomCode && role) {
       localStorage.setItem("dg_room", roomCode);
       localStorage.setItem("dg_role", role);
+      saveActiveSession({
+        roomCode,
+        role,
+        myId,
+        playerName: localStorage.getItem("dg_player_name") || "",
+      });
 
-      reconnectToRoom(roomCode, myId).then((exists) => {
+      reconnectToRoom(roomCode, myId, role).then((exists) => {
         if (!exists) clearLocalSession();
       });
     } else {
       localStorage.removeItem("dg_room");
       localStorage.removeItem("dg_role");
+      clearActiveSession();
     }
   });
 
@@ -187,6 +278,8 @@
     isLoading = true;
     try {
       const joinedCode = await joinRoom(cleanCode, myId, cleanName);
+      localStorage.setItem("dg_player_name", cleanName);
+      hostNameInput = cleanName;
       role = "player";
       roomCode = joinedCode;
     } catch (err) {
@@ -201,7 +294,20 @@
     const cleanName = hostNameInput.trim();
     if (!cleanName) return;
     await joinRoom(roomCode, myId, cleanName);
+    localStorage.setItem("dg_player_name", cleanName);
+    playerNameInput = cleanName;
+    saveActiveSession({
+      roomCode,
+      role,
+      myId,
+      playerName: cleanName,
+    });
     hostNameInput = "";
+  }
+
+  async function handleKickPlayer(targetId) {
+    if (role !== "host" || !roomCode || targetId === myId) return;
+    await kickPlayer(roomCode, targetId).catch(() => {});
   }
 
   async function applySetting(partial) {
@@ -224,6 +330,7 @@
       : [...current, id];
     await applySetting({ [key]: next });
   }
+
   async function handleStartGame() {
     if (!roomCode) return;
     await startGame(roomCode);
@@ -231,6 +338,7 @@
 
   async function handlePlayAgain() {
     stopAudio();
+    localStorage.removeItem(`dg_stats_${roomCode}`);
     await resetToLobby(roomCode, roomData?.players ?? {});
   }
 
@@ -242,11 +350,14 @@
 
   function clearLocalSession() {
     stopAudio();
+    disableWakeLock();
     if (roomCode) {
       localStorage.removeItem(`dg_track_${roomCode}`);
+      localStorage.removeItem(`dg_stats_${roomCode}`);
     }
     localStorage.removeItem("dg_room");
     localStorage.removeItem("dg_role");
+    clearActiveSession();
     role = null;
     roomCode = "";
     roomData = null;
@@ -300,6 +411,7 @@
           type="text"
           placeholder="Your name"
           maxlength="16"
+          bind:this={playerNameEl}
           bind:value={playerNameInput}
         />
         <button type="submit" class="btn primary" disabled={isLoading}>
@@ -345,7 +457,8 @@
             {/if}
           </span>
         </button>
-        <span class="hint">{copied ? "Copied" : "Tap to copy"}</span>
+        <span class="hint">{copied ? "Copied" : "Tap code or scan QR"}</span>
+        <QrCode {roomCode} size={136} />
       </div>
 
       <div class="players-section">
@@ -364,9 +477,19 @@
                 transition:scale={{ duration: 180 }}
               >
                 <span class="dot"></span>
-                {player.name}
+                <span>{player.name}</span>
                 {#if player.id === myId}
                   <span class="you-tag">You</span>
+                {:else if role === "host"}
+                  <button
+                    type="button"
+                    class="kick-btn"
+                    onclick={() => handleKickPlayer(player.id)}
+                    aria-label={`Remove ${player.name}`}
+                    title="Remove player"
+                  >
+                    <X size={13} />
+                  </button>
                 {/if}
               </li>
             {/each}
@@ -576,17 +699,26 @@
 
       <div class="final-list">
         {#each rankedPlayers as p, i (p.id)}
+          {@const badgeLabel = finalBadges[p.id]}
           <div class="final-row rank-{i + 1}" class:is-me={p.id === myId}>
-            <span class="final-name">
-              <span class="final-rank">
-                {#if i === 0}
-                  <Crown size={16} />
-                {:else}
-                  #{i + 1}
-                {/if}
+            <div class="final-left">
+              <span class="final-name">
+                <span class="final-rank">
+                  {#if i === 0}
+                    <Crown size={16} />
+                  {:else}
+                    #{i + 1}
+                  {/if}
+                </span>
+                {p.name}
               </span>
-              {p.name}
-            </span>
+              {#if badgeLabel}
+                <span class="highlight-badge">
+                  <Sparkles size={11} />
+                  <span>{badgeLabel}</span>
+                </span>
+              {/if}
+            </div>
             <strong class="final-pts">{p.score} pts</strong>
           </div>
         {/each}
@@ -604,7 +736,7 @@
   {/if}
 
   {#if showLeaveConfirm}
-    <div class="modal-backdrop" transition:fade={{ duration: 120 }}>
+    <div class="modal-backdrop" use:portal transition:fade={{ duration: 120 }}>
       <div class="modal" transition:scale={{ duration: 150, start: 0.96 }}>
         <h3>{role === "host" ? "Close Room?" : "Leave Room?"}</h3>
         <p>
@@ -772,7 +904,7 @@
     display: flex;
     flex-direction: column;
     align-items: center;
-    gap: 0.45rem;
+    gap: 0.5rem;
     padding-bottom: 1.1rem;
     border-bottom: 1px solid var(--border);
   }
@@ -836,7 +968,7 @@
   .player-chip {
     background: var(--surface-2);
     border: 1px solid var(--border);
-    padding: 0.45rem 0.85rem;
+    padding: 0.45rem 0.75rem 0.45rem 0.85rem;
     border-radius: 999px;
     font-size: 0.9rem;
     font-weight: 600;
@@ -861,6 +993,25 @@
     font-size: 0.68rem;
     color: var(--accent);
     font-weight: 700;
+  }
+
+  .kick-btn {
+    border: none;
+    background: rgba(239, 68, 68, 0.14);
+    color: #f87171;
+    width: 20px;
+    height: 20px;
+    border-radius: 999px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+    cursor: pointer;
+    margin-left: 0.1rem;
+  }
+
+  .kick-btn:hover {
+    background: rgba(239, 68, 68, 0.28);
   }
 
   .settings-box {
@@ -945,11 +1096,34 @@
     display: flex;
     justify-content: space-between;
     align-items: center;
+    gap: 0.75rem;
     background: rgba(7, 11, 20, 0.65);
     border: 1px solid var(--border);
     padding: 0.8rem 1rem;
     border-radius: 12px;
     font-size: 0.95rem;
+  }
+
+  .final-left {
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+    min-width: 0;
+  }
+
+  .highlight-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.3rem;
+    align-self: flex-start;
+    margin-left: 1.85rem;
+    padding: 0.16rem 0.55rem;
+    border-radius: 999px;
+    background: rgba(56, 189, 248, 0.12);
+    border: 1px solid rgba(56, 189, 248, 0.28);
+    color: var(--accent);
+    font-size: 0.72rem;
+    font-weight: 600;
   }
 
   .final-row.rank-1 {
@@ -984,6 +1158,7 @@
 
   .final-pts {
     color: var(--accent);
+    flex-shrink: 0;
   }
 
   .waiting-msg,
@@ -1004,13 +1179,17 @@
   .modal-backdrop {
     position: fixed;
     inset: 0;
+    width: 100vw;
+    height: 100dvh;
     background: rgba(4, 7, 14, 0.8);
     backdrop-filter: blur(6px);
+    -webkit-backdrop-filter: blur(6px);
     display: flex;
     align-items: center;
     justify-content: center;
     padding: 1rem;
-    z-index: 50;
+    z-index: 9999;
+    overflow-y: auto;
   }
 
   .modal {
@@ -1020,6 +1199,7 @@
     padding: 1.5rem;
     max-width: 340px;
     width: 100%;
+    margin: auto;
     display: flex;
     flex-direction: column;
     gap: 0.75rem;
@@ -1039,6 +1219,7 @@
     gap: 0.75rem;
     margin-top: 0.5rem;
   }
+
   .loader-card {
     align-items: center;
     justify-content: center;

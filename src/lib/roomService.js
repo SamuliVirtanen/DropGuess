@@ -108,7 +108,7 @@ export async function joinRoom(roomCode, playerId, playerName) {
     return code;
 }
 
-export async function reconnectToRoom(roomCode, playerId) {
+export async function reconnectToRoom(roomCode, playerId, role = null) {
     const code = roomCode.toUpperCase().trim();
     const roomSnap = await get(ref(db, `rooms/${code}/meta`));
 
@@ -121,6 +121,11 @@ export async function reconnectToRoom(roomCode, playerId) {
         const connectedRef = ref(db, `rooms/${code}/players/${playerId}/connected`);
         await set(connectedRef, true);
         onDisconnect(connectedRef).set(false);
+        return true;
+    }
+
+    if (role === 'player') {
+        return false;
     }
 
     return true;
@@ -132,6 +137,14 @@ export async function leaveRoomDb(roomCode, playerId) {
     await set(playerRef, false);
 }
 
+export async function kickPlayer(roomCode, playerId) {
+    if (!roomCode || !playerId) return;
+    await update(ref(db, `rooms/${roomCode}`), {
+        [`players/${playerId}`]: null,
+        [`guesses/${playerId}`]: null
+    });
+}
+
 export async function deleteRoom(roomCode) {
     if (!roomCode) return;
     await remove(ref(db, `rooms/${roomCode}`));
@@ -139,19 +152,22 @@ export async function deleteRoom(roomCode) {
 
 export async function startGame(roomCode) {
     await update(ref(db, `rooms/${roomCode}/meta`), {
-        status: 'playing'
+        status: 'playing',
+        highlights: null
     });
 }
 
-export async function finishGame(roomCode) {
+export async function finishGame(roomCode, highlights = null) {
     await update(ref(db, `rooms/${roomCode}/meta`), {
-        status: 'finished'
+        status: 'finished',
+        highlights
     });
 }
 
 export async function resetToLobby(roomCode, playersMap = {}) {
     const updates = {
         'meta/status': 'lobby',
+        'meta/highlights': null,
         currentRound: null,
         guesses: null
     };
@@ -191,7 +207,7 @@ export async function triggerReplay(roomCode) {
     });
 }
 
-export async function revealRound(roomCode, revealData, updatedPlayers) {
+export async function revealRound(roomCode, revealData, updatedPlayers, updatedGuesses = null) {
     const updates = {
         'currentRound/phase': 'revealing',
         'currentRound/reveal': revealData
@@ -199,6 +215,14 @@ export async function revealRound(roomCode, revealData, updatedPlayers) {
 
     for (const [playerId, data] of Object.entries(updatedPlayers)) {
         updates[`players/${playerId}/score`] = data.score;
+    }
+
+    if (updatedGuesses) {
+        for (const [playerId, guessUpdate] of Object.entries(updatedGuesses)) {
+            for (const [field, val] of Object.entries(guessUpdate)) {
+                updates[`guesses/${playerId}/${field}`] = val;
+            }
+        }
     }
 
     await update(ref(db, `rooms/${roomCode}`), updates);
@@ -214,6 +238,11 @@ export async function submitGuess(roomCode, playerId, guessData) {
         artist: guessData.artist ?? null,
         submittedAt: Date.now()
     });
+}
+
+export async function clearGuess(roomCode, playerId) {
+    if (!roomCode || !playerId) return;
+    await remove(ref(db, `rooms/${roomCode}/guesses/${playerId}`));
 }
 
 export async function submitSkip(roomCode, playerId, snippetIndex) {

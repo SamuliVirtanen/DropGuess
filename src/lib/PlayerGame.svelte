@@ -9,10 +9,13 @@
         Crown,
         Zap,
         XCircle,
+        X,
+        RotateCcw,
         Loader2,
+        Clock,
     } from "lucide-svelte";
     import { searchSongs } from "./itunes.js";
-    import { submitGuess, submitSkip } from "./roomService.js";
+    import { submitGuess, submitSkip, clearGuess } from "./roomService.js";
     import SnippetProgress from "./SnippetProgress.svelte";
     import AlbumCover from "./AlbumCover.svelte";
 
@@ -20,20 +23,45 @@
 
     const BREAKPOINTS = [1, 2, 4, 8, 15, 30];
     const POINTS = [1000, 800, 600, 400, 200, 100];
+    const RACE_DURATION_S = 30;
+
+    function portal(node) {
+        if (typeof document !== "undefined") {
+            document.body.appendChild(node);
+        }
+        return {
+            destroy() {
+                if (node.parentNode) {
+                    node.parentNode.removeChild(node);
+                }
+            },
+        };
+    }
 
     let searchQuery = $state("");
     let suggestions = $state([]);
     let isSearching = $state(false);
+    let noResults = $state(false);
+    let isFallbackSearch = $state(false);
     let showSkipConfirm = $state(false);
+    let isSearchFocused = $state(false);
+    let isUnlocking = $state(false);
+    let searchWrapEl = $state(null);
+    let searchInputEl = $state(null);
+    let raceElapsed = $state(0);
+
     let debounceTimer;
+    let blurTimer;
     let activeController = null;
+    let lastTrimmedQuery = "";
+    let lastHapticKey = "";
 
     // Guard against accidental taps while scrolling suggestions on mobile
     let touchStartY = 0;
     let touchMoved = false;
 
-    // Track last round/snippet so other players' guesses never clear your input
-    let lastRoundKey = "";
+    // Track round number (not snippetIndex) so typed text persists across longer clips
+    let lastRoundNumber = null;
 
     let round = $derived(roomData?.currentRound);
     let phase = $derived(round?.phase ?? "idle");
@@ -44,6 +72,15 @@
     let guesses = $derived(roomData?.guesses ?? {});
     let myScore = $derived(roomData?.players?.[myId]?.score ?? 0);
 
+    let revealOutcome = $derived.by(() => {
+        if (!myGuess) return "timeout";
+        if (myGuess.outcome) return myGuess.outcome;
+        if (myGuess.status === "correct") return "correct";
+        if (myGuess.status === "skipped") return "skipped";
+        if (myGuess.title) return "wrong";
+        return "timeout";
+    });
+
     let players = $derived(
         roomData?.players
             ? Object.entries(roomData.players)
@@ -52,28 +89,190 @@
             : [],
     );
 
+    function triggerHaptic(pattern) {
+        if (
+            typeof navigator !== "undefined" &&
+            typeof navigator.vibrate === "function"
+        ) {
+            try {
+                navigator.vibrate(pattern);
+            } catch {
+                // Ignore unsupported devices
+            }
+        }
+    }
+
+    function scrollSearchIntoView() {
+        if (!searchWrapEl) return;
+        searchWrapEl.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+
+    function resetSearchState() {
+        clearTimeout(debounceTimer);
+        activeController?.abort();
+        activeController = null;
+        searchQuery = "";
+        lastTrimmedQuery = "";
+        suggestions = [];
+        isSearching = false;
+        noResults = false;
+        isFallbackSearch = false;
+    }
+
     $effect(() => {
-        const key = `${round?.roundNumber ?? 0}-${snippetIndex}-${round?.playTrigger && snippetIndex === 0 ? "start" : ""}`;
-        const roundSnippetKey = `${round?.roundNumber ?? 0}-${snippetIndex}`;
-        if (roundSnippetKey !== lastRoundKey) {
-            lastRoundKey = roundSnippetKey;
-            clearTimeout(debounceTimer);
-            activeController?.abort();
-            searchQuery = "";
-            suggestions = [];
-            isSearching = false;
+        const currentRoundNumber = round?.roundNumber ?? 0;
+        if (currentRoundNumber !== lastRoundNumber) {
+            lastRoundNumber = currentRoundNumber;
+            clearTimeout(blurTimer);
+            resetSearchState();
+            showSkipConfirm = false;
+            isSearchFocused = false;
+            isUnlocking = false;
+            lastHapticKey = "";
+        }
+    });
+
+    $effect(() => {
+        if (phase !== "guessing") {
+            isSearchFocused = false;
             showSkipConfirm = false;
         }
     });
 
+    // Live 30s progress bar in Speed Race mode
+    $effect(() => {
+        if (
+            gameMode !== "race" ||
+            phase !== "guessing" ||
+            !round?.playTrigger
+        ) {
+            raceElapsed = 0;
+            return;
+        }
+
+        const startTs = round.playTrigger;
+        let rafId;
+
+        const tick = () => {
+            const elapsed = Math.min(
+                RACE_DURATION_S,
+                Math.max(0, (Date.now() - startTs) / 1000),
+            );
+            raceElapsed = elapsed;
+            if (elapsed < RACE_DURATION_S) {
+                rafId = requestAnimationFrame(tick);
+            }
+        };
+
+        tick();
+        return () => cancelAnimationFrame(rafId);
+    });
+
+    // Haptic pulses on outcome changes
+    $effect(() => {
+        const roundNum = round?.roundNumber ?? 0;
+        if (!roundNum) return;
+
+        if (phase === "guessing") {
+            if (myGuess?.status === "correct") {
+                const key = `${roundNum}_guessing_correct`;
+                if (lastHapticKey !== key) {
+                    lastHapticKey = key;
+                    triggerHaptic([40, 60, 80]);
+                }
+            } else if (myGuess?.status === "wrong" && gameMode === "race") {
+                const key = `${roundNum}_wrong_${myGuess.wrongAt ?? myGuess.submittedAt}`;
+                if (lastHapticKey !== key) {
+                    lastHapticKey = key;
+                    triggerHaptic([70, 45, 70]);
+                }
+            }
+        } else if (phase === "revealing") {
+            if (revealOutcome === "correct" || revealOutcome === "partial") {
+                const key = `${roundNum}_reveal_correct`;
+                if (
+                    !lastHapticKey.startsWith(`${roundNum}_`) &&
+                    lastHapticKey !== key
+                ) {
+                    lastHapticKey = key;
+                    triggerHaptic([40, 60, 80]);
+                }
+            } else if (revealOutcome === "wrong") {
+                const key = `${roundNum}_reveal_wrong`;
+                if (lastHapticKey !== key) {
+                    lastHapticKey = key;
+                    triggerHaptic([70, 45, 70]);
+                }
+            }
+        }
+    });
+
+    // Re-align search box once the mobile virtual keyboard finishes resizing the viewport
+    $effect(() => {
+        if (
+            !isSearchFocused ||
+            typeof window === "undefined" ||
+            !window.visualViewport
+        ) {
+            return;
+        }
+        const onViewportResize = () => {
+            scrollSearchIntoView();
+        };
+        window.visualViewport.addEventListener("resize", onViewportResize);
+        return () => {
+            window.visualViewport.removeEventListener(
+                "resize",
+                onViewportResize,
+            );
+        };
+    });
+
+    $effect(() => {
+        return () => {
+            clearTimeout(debounceTimer);
+            clearTimeout(blurTimer);
+            activeController?.abort();
+        };
+    });
+
+    function handleSearchFocus() {
+        clearTimeout(blurTimer);
+        isSearchFocused = true;
+        setTimeout(scrollSearchIntoView, 180);
+    }
+
+    function handleSearchBlur() {
+        // Delay slightly so tapping a suggestion or clear button registers before focus state clears
+        blurTimer = setTimeout(() => {
+            isSearchFocused = false;
+        }, 180);
+    }
+
+    function clearSearchInput() {
+        clearTimeout(blurTimer);
+        resetSearchState();
+        searchInputEl?.focus();
+    }
+
     function handleSearchInput(e) {
         searchQuery = e.target.value;
+        const trimmed = searchQuery.trim();
+
+        if (trimmed === lastTrimmedQuery) {
+            return;
+        }
+        lastTrimmedQuery = trimmed;
+        noResults = false;
+
         clearTimeout(debounceTimer);
         activeController?.abort();
+        activeController = null;
 
-        if (searchQuery.trim().length < 4) {
+        if (trimmed.length < 4) {
             suggestions = [];
             isSearching = false;
+            isFallbackSearch = false;
             return;
         }
 
@@ -82,21 +281,33 @@
             activeController = controller;
             isSearching = true;
             try {
-                suggestions = await searchSongs(
-                    searchQuery,
+                const results = await searchSongs(
+                    trimmed,
                     10,
                     controller.signal,
                 );
+                if (activeController !== controller) return;
+                suggestions = results;
+                isFallbackSearch = Boolean(results?.fromCatalogFallback);
+                noResults = results.length === 0;
+                if (isSearchFocused && results.length > 0) {
+                    requestAnimationFrame(scrollSearchIntoView);
+                }
             } catch (err) {
-                if (err?.name !== "AbortError") {
+                if (
+                    err?.name !== "AbortError" &&
+                    activeController === controller
+                ) {
                     suggestions = [];
+                    isFallbackSearch = false;
+                    noResults = true;
                 }
             } finally {
                 if (activeController === controller) {
                     isSearching = false;
                 }
             }
-        }, 300);
+        }, 450);
     }
 
     function handleTouchStart(e) {
@@ -116,12 +327,11 @@
             touchMoved = false;
             return;
         }
-        clearTimeout(debounceTimer);
-        activeController?.abort();
-        searchQuery = "";
-        suggestions = [];
-        isSearching = false;
+        clearTimeout(blurTimer);
+        resetSearchState();
+        isSearchFocused = false;
         showSkipConfirm = false;
+        triggerHaptic(25);
         await submitGuess(roomCode, myId, {
             snippetIndex,
             trackId: track.trackId,
@@ -130,13 +340,23 @@
         });
     }
 
+    async function handleUnlockGuess() {
+        if (isUnlocking) return;
+        isUnlocking = true;
+        triggerHaptic(18);
+        try {
+            await clearGuess(roomCode, myId);
+        } finally {
+            isUnlocking = false;
+        }
+    }
+
     async function confirmSkip() {
-        clearTimeout(debounceTimer);
-        activeController?.abort();
+        clearTimeout(blurTimer);
         showSkipConfirm = false;
-        searchQuery = "";
-        suggestions = [];
-        isSearching = false;
+        resetSearchState();
+        isSearchFocused = false;
+        triggerHaptic(20);
         await submitSkip(roomCode, myId, snippetIndex);
     }
 </script>
@@ -149,27 +369,30 @@
         </div>
     {:else if phase === "guessing"}
         {#if myGuess?.status === "correct" && myGuess?.reveal}
-            <div class="reveal" in:fade={{ duration: 200 }}>
-                <div class="solved-pill">
-                    <CheckCircle2 size={15} />
-                    <span>
-                        {myGuess.rank
-                            ? `#${myGuess.rank} `
-                            : ""}+{myGuess.pointsEarned}p
-                    </span>
+            <div class="reveal" in:scale={{ duration: 200, start: 0.95 }}>
+                <div class="verdict-banner correct">
+                    <div class="verdict-icon">
+                        <CheckCircle2 size={24} />
+                    </div>
+                    <div class="verdict-copy">
+                        <strong>
+                            Correct!{myGuess.rank ? ` (#${myGuess.rank})` : ""}
+                        </strong>
+                        <span>+{myGuess.pointsEarned} points</span>
+                    </div>
                 </div>
 
                 {#if myGuess.reveal.albumArt}
                     <AlbumCover
-                        src={round.reveal?.albumArt}
-                        fallback={round.reveal?.albumArtFallback}
-                        size={184}
+                        src={myGuess.reveal.albumArt}
+                        fallback={myGuess.reveal.albumArtFallback}
+                        size={172}
                     />
                 {/if}
 
                 <h2>{myGuess.reveal.title}</h2>
                 <p class="artist">{myGuess.reveal.artist}</p>
-                <p class="sub-wait">Waiting...</p>
+                <p class="sub-wait">Waiting for other players...</p>
             </div>
         {:else}
             <div class="header-row">
@@ -186,12 +409,29 @@
                 {/if}
             </div>
 
-            {#if showProgress && gameMode === "classic"}
-                <SnippetProgress
-                    breakpoints={BREAKPOINTS}
-                    {snippetIndex}
-                    playTrigger={round?.playTrigger ?? 0}
-                />
+            {#if showProgress}
+                {#if gameMode === "classic"}
+                    <SnippetProgress
+                        breakpoints={BREAKPOINTS}
+                        {snippetIndex}
+                        playTrigger={round?.playTrigger ?? 0}
+                    />
+                {:else}
+                    <div class="race-timer">
+                        <div class="race-track">
+                            <div
+                                class="race-fill"
+                                style={`width: ${(raceElapsed / RACE_DURATION_S) * 100}%`}
+                            ></div>
+                        </div>
+                        <span class="race-time">
+                            {Math.max(
+                                0,
+                                Math.ceil(RACE_DURATION_S - raceElapsed),
+                            )}s
+                        </span>
+                    </div>
+                {/if}
             {/if}
 
             {#if myGuess?.status === "locked"}
@@ -199,13 +439,24 @@
                     class="locked-box"
                     in:scale={{ duration: 160, start: 0.96 }}
                 >
-                    <Lock size={18} />
-                    <div>
+                    <Lock size={18} class="lock-icon" />
+                    <div class="locked-copy">
                         <strong>
-                            {gameMode === "race" ? "Checking..." : "Locked"}
+                            {gameMode === "race" ? "Checking..." : "Locked In"}
                         </strong>
                         <p>{myGuess.title} — {myGuess.artist}</p>
                     </div>
+                    {#if gameMode === "classic"}
+                        <button
+                            type="button"
+                            class="change-btn"
+                            onclick={handleUnlockGuess}
+                            disabled={isUnlocking}
+                        >
+                            <RotateCcw size={13} />
+                            <span>Change</span>
+                        </button>
+                    {/if}
                 </div>
             {:else if myGuess?.status === "skipped"}
                 <div
@@ -213,20 +464,31 @@
                     in:scale={{ duration: 160, start: 0.96 }}
                 >
                     <MinusCircle size={18} />
-                    <div>
+                    <div class="locked-copy">
                         <strong>Skipped</strong>
-                        <p>Waiting...</p>
+                        <p>Waiting for next clip...</p>
                     </div>
                 </div>
             {:else}
                 {#if myGuess?.status === "wrong" && gameMode === "race"}
-                    <div class="wrong-banner" in:fade={{ duration: 120 }}>
-                        <XCircle size={15} />
-                        <span>Nope! Try again</span>
-                    </div>
+                    {#key myGuess.wrongAt ?? myGuess.submittedAt}
+                        <div class="wrong-alert">
+                            <XCircle size={20} />
+                            <div class="wrong-copy">
+                                <strong>Wrong! Try again</strong>
+                                {#if myGuess.title}
+                                    <span>
+                                        {myGuess.title}{myGuess.artist
+                                            ? ` — ${myGuess.artist}`
+                                            : ""}
+                                    </span>
+                                {/if}
+                            </div>
+                        </div>
+                    {/key}
                 {/if}
 
-                <div class="search-wrap">
+                <div class="search-wrap" bind:this={searchWrapEl}>
                     <div class="input-box">
                         {#if isSearching}
                             <Loader2 size={16} class="search-icon spin" />
@@ -236,11 +498,31 @@
                         <input
                             type="text"
                             placeholder="Song or artist..."
+                            bind:this={searchInputEl}
                             value={searchQuery}
+                            onfocus={handleSearchFocus}
+                            onblur={handleSearchBlur}
                             oninput={handleSearchInput}
                             autocomplete="off"
                         />
+                        {#if searchQuery.length > 0}
+                            <button
+                                type="button"
+                                class="clear-btn"
+                                onmousedown={(e) => e.preventDefault()}
+                                onclick={clearSearchInput}
+                                aria-label="Clear search"
+                            >
+                                <X size={15} />
+                            </button>
+                        {/if}
                     </div>
+
+                    {#if isFallbackSearch}
+                        <p class="fallback-note">
+                            Search busy — showing backup song list
+                        </p>
+                    {/if}
 
                     {#if suggestions.length > 0}
                         <ul
@@ -264,12 +546,19 @@
                                         {/if}
                                         <div class="track-info">
                                             <strong>{track.title}</strong>
-                                            <span>{track.artist}</span>
+                                            {#if track.artist}
+                                                <span>{track.artist}</span>
+                                            {/if}
                                         </div>
                                     </button>
                                 </li>
                             {/each}
                         </ul>
+                    {:else if noResults && !isSearching && searchQuery.trim().length >= 4}
+                        <div class="no-results" in:fade={{ duration: 120 }}>
+                            No matching songs found — check spelling or try
+                            artist/title
+                        </div>
                     {/if}
                 </div>
 
@@ -283,7 +572,11 @@
             {/if}
         {/if}
         {#if showProgress}
-            <div class="status-list">
+            <div
+                class="status-list"
+                class:mobile-hidden={isSearchFocused &&
+                    (suggestions.length > 0 || noResults)}
+            >
                 <h3>Players</h3>
                 {#each players as p (p.id)}
                     {@const g = guesses[p.id]}
@@ -300,6 +593,9 @@
                             {:else if g?.status === "locked"}
                                 <Lock size={13} />
                                 <span>Locked</span>
+                            {:else if g?.status === "wrong"}
+                                <XCircle size={13} />
+                                <span>Wrong</span>
                             {:else if g?.status === "skipped"}
                                 <MinusCircle size={13} />
                                 <span>Skip</span>
@@ -313,10 +609,90 @@
         {/if}
     {:else if phase === "revealing"}
         <div class="reveal" in:fade={{ duration: 200 }}>
-            {#if round.reveal?.winnerName}
-                <div class="solved-pill">
-                    <Zap size={14} />
-                    <span>{round.reveal.winnerName} +1000p</span>
+            {#if revealOutcome === "correct"}
+                <div
+                    class="verdict-banner correct"
+                    in:scale={{ duration: 200, start: 0.95 }}
+                >
+                    <div class="verdict-icon">
+                        <CheckCircle2 size={24} />
+                    </div>
+                    <div class="verdict-copy">
+                        <strong>
+                            Correct!{myGuess?.rank ? ` (#${myGuess.rank})` : ""}
+                        </strong>
+                        <span>+{myGuess?.pointsEarned ?? 0} points</span>
+                    </div>
+                </div>
+            {:else if revealOutcome === "partial"}
+                <div
+                    class="verdict-banner partial"
+                    in:scale={{ duration: 200, start: 0.95 }}
+                >
+                    <div class="verdict-icon">
+                        <CheckCircle2 size={24} />
+                    </div>
+                    <div class="verdict-copy">
+                        <strong>
+                            {myGuess?.partialType === "song"
+                                ? "Close! Right Song"
+                                : "Close! Right Artist"} (+{myGuess?.pointsEarned ??
+                                0}p)
+                        </strong>
+                        {#if myGuess?.title}
+                            <span>
+                                You guessed: {myGuess.title}{myGuess.artist
+                                    ? ` — ${myGuess.artist}`
+                                    : ""}
+                            </span>
+                        {/if}
+                    </div>
+                </div>
+            {:else if revealOutcome === "wrong"}
+                <div
+                    class="verdict-banner wrong"
+                    in:scale={{ duration: 200, start: 0.95 }}
+                >
+                    <div class="verdict-icon">
+                        <XCircle size={24} />
+                    </div>
+                    <div class="verdict-copy">
+                        <strong>Wrong! (0p)</strong>
+                        {#if myGuess?.title}
+                            <span>
+                                You guessed: {myGuess.title}{myGuess.artist
+                                    ? ` — ${myGuess.artist}`
+                                    : ""}
+                            </span>
+                        {/if}
+                    </div>
+                </div>
+            {:else if revealOutcome === "skipped"}
+                <div class="verdict-banner neutral">
+                    <div class="verdict-icon">
+                        <MinusCircle size={22} />
+                    </div>
+                    <div class="verdict-copy">
+                        <strong>Skipped (0p)</strong>
+                        <span>You skipped this song</span>
+                    </div>
+                </div>
+            {:else}
+                <div class="verdict-banner neutral">
+                    <div class="verdict-icon">
+                        <Clock size={22} />
+                    </div>
+                    <div class="verdict-copy">
+                        <strong>No Answer (0p)</strong>
+                        <span>Time ran out before guessing</span>
+                    </div>
+                </div>
+            {/if}
+
+            {#if round.reveal?.winnerName && revealOutcome !== "correct"}
+                <div class="winner-note">
+                    <Zap size={13} />
+                    <span>{round.reveal.winnerName} answered first!</span>
                 </div>
             {/if}
 
@@ -324,7 +700,7 @@
                 <AlbumCover
                     src={round.reveal?.albumArt}
                     fallback={round.reveal?.albumArtFallback}
-                    size={184}
+                    size={172}
                 />
             {/if}
 
@@ -341,11 +717,12 @@
                 <ExternalLink size={13} />
             </a>
 
-            <div class="my-score">Score: <strong>{myScore}p</strong></div>
+            <div class="my-score">Total Score: <strong>{myScore}p</strong></div>
 
             <div class="leaderboard">
                 <h3>Scores</h3>
                 {#each players as p, i (p.id)}
+                    {@const g = guesses[p.id]}
                     <div class="lb-row" class:is-me={p.id === myId}>
                         <span class="lb-name">
                             <span class="rank">
@@ -357,7 +734,20 @@
                             </span>
                             {p.name}
                         </span>
-                        <strong>{p.score}p</strong>
+                        <div class="lb-end">
+                            {#if g?.outcome === "correct"}
+                                <span class="mini-delta correct">
+                                    +{g.pointsEarned}p
+                                </span>
+                            {:else if g?.outcome === "partial"}
+                                <span class="mini-delta partial">
+                                    +{g.pointsEarned}p
+                                </span>
+                            {:else if g?.outcome === "wrong"}
+                                <span class="mini-delta wrong">0p</span>
+                            {/if}
+                            <strong>{p.score}p</strong>
+                        </div>
                     </div>
                 {/each}
             </div>
@@ -365,7 +755,11 @@
     {/if}
 
     {#if showSkipConfirm}
-        <div class="modal-backdrop" transition:fade={{ duration: 120 }}>
+        <div
+            class="modal-backdrop"
+            use:portal
+            transition:fade={{ duration: 120 }}
+        >
             <div
                 class="modal"
                 transition:scale={{ duration: 150, start: 0.96 }}
@@ -435,17 +829,156 @@
         color: #facc15;
     }
 
-    .wrong-banner {
+    .race-timer {
+        display: flex;
+        align-items: center;
+        gap: 0.65rem;
+    }
+
+    .race-track {
+        flex: 1;
+        height: 7px;
+        border-radius: 999px;
+        background: var(--surface-2);
+        overflow: hidden;
+    }
+
+    .race-fill {
+        height: 100%;
+        border-radius: 999px;
+        background: linear-gradient(90deg, #facc15, #38bdf8);
+        transition: width 0.08s linear;
+    }
+
+    .race-time {
+        font-size: 0.76rem;
+        font-weight: 700;
+        color: var(--muted);
+        min-width: 28px;
+        text-align: right;
+        font-variant-numeric: tabular-nums;
+    }
+
+    .verdict-banner {
+        width: 100%;
+        display: flex;
+        align-items: center;
+        gap: 0.75rem;
+        padding: 0.8rem 1rem;
+        border-radius: 14px;
+        text-align: left;
+    }
+
+    .verdict-icon {
         display: flex;
         align-items: center;
         justify-content: center;
-        gap: 0.45rem;
-        padding: 0.5rem 0.85rem;
-        border-radius: 10px;
-        background: rgba(239, 68, 68, 0.14);
-        border: 1px solid rgba(239, 68, 68, 0.32);
+        flex-shrink: 0;
+    }
+
+    .verdict-copy {
+        display: flex;
+        flex-direction: column;
+        min-width: 0;
+    }
+
+    .verdict-copy strong {
+        font-size: 1rem;
+        line-height: 1.2;
+    }
+
+    .verdict-copy span {
+        font-size: 0.8rem;
+        opacity: 0.9;
+        margin-top: 0.15rem;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
+
+    .verdict-banner.correct {
+        background: rgba(34, 197, 94, 0.18);
+        border: 1.5px solid rgba(34, 197, 94, 0.55);
+        color: #4ade80;
+        box-shadow: 0 8px 24px -8px rgba(34, 197, 94, 0.45);
+    }
+
+    .verdict-banner.partial {
+        background: rgba(250, 204, 21, 0.16);
+        border: 1.5px solid rgba(250, 204, 21, 0.5);
+        color: #facc15;
+        box-shadow: 0 8px 24px -8px rgba(250, 204, 21, 0.35);
+    }
+
+    .verdict-banner.wrong {
+        background: rgba(239, 68, 68, 0.18);
+        border: 1.5px solid rgba(239, 68, 68, 0.55);
         color: #f87171;
-        font-size: 0.84rem;
+        box-shadow: 0 8px 24px -8px rgba(239, 68, 68, 0.45);
+    }
+
+    .verdict-banner.neutral {
+        background: var(--surface-2);
+        border: 1px solid var(--border);
+        color: var(--muted);
+    }
+
+    .wrong-alert {
+        display: flex;
+        align-items: center;
+        gap: 0.65rem;
+        padding: 0.7rem 0.9rem;
+        border-radius: 12px;
+        background: rgba(239, 68, 68, 0.18);
+        border: 1.5px solid rgba(239, 68, 68, 0.55);
+        color: #f87171;
+        animation: shake 0.34s ease-in-out;
+    }
+
+    .wrong-copy {
+        display: flex;
+        flex-direction: column;
+        min-width: 0;
+        text-align: left;
+    }
+
+    .wrong-copy strong {
+        font-size: 0.92rem;
+    }
+
+    .wrong-copy span {
+        font-size: 0.78rem;
+        opacity: 0.9;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
+
+    @keyframes shake {
+        0%,
+        100% {
+            transform: translateX(0);
+        }
+        20%,
+        60% {
+            transform: translateX(-6px);
+        }
+        40%,
+        80% {
+            transform: translateX(6px);
+        }
+    }
+
+    .winner-note {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.35rem;
+        padding: 0.3rem 0.75rem;
+        border-radius: 999px;
+        background: rgba(250, 204, 21, 0.12);
+        border: 1px solid rgba(250, 204, 21, 0.3);
+        color: #facc15;
+        font-size: 0.78rem;
         font-weight: 600;
     }
 
@@ -453,6 +986,24 @@
         display: flex;
         flex-direction: column;
         gap: 0.55rem;
+        scroll-margin-top: 0.75rem;
+    }
+
+    .fallback-note {
+        margin: -0.2rem 0 0;
+        font-size: 0.74rem;
+        color: var(--muted);
+        text-align: center;
+    }
+
+    .no-results {
+        padding: 0.75rem 0.9rem;
+        border-radius: 12px;
+        background: rgba(7, 11, 20, 0.65);
+        border: 1px dashed var(--border);
+        color: var(--muted);
+        font-size: 0.82rem;
+        text-align: center;
     }
 
     .input-box {
@@ -484,6 +1035,26 @@
 
     .input-box input {
         padding-left: 2.5rem;
+        padding-right: 2.4rem;
+    }
+
+    .clear-btn {
+        position: absolute;
+        right: 0.45rem;
+        width: 30px;
+        height: 30px;
+        border-radius: 999px;
+        border: none;
+        background: var(--surface-2);
+        color: var(--muted);
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        cursor: pointer;
+    }
+
+    .clear-btn:hover {
+        color: var(--text);
     }
 
     .results {
@@ -498,6 +1069,16 @@
         overscroll-behavior: contain;
         touch-action: pan-y;
         -webkit-overflow-scrolling: touch;
+    }
+
+    @media (max-width: 640px) {
+        .results {
+            max-height: min(250px, 36dvh);
+        }
+
+        .status-list.mobile-hidden {
+            display: none;
+        }
     }
 
     .result-item {
@@ -564,11 +1145,20 @@
         display: flex;
         align-items: center;
         gap: 0.75rem;
-        padding: 0.9rem 1rem;
+        padding: 0.85rem 1rem;
         border-radius: 12px;
         background: rgba(56, 189, 248, 0.1);
         border: 1px solid rgba(56, 189, 248, 0.3);
         color: var(--accent);
+    }
+
+    .locked-box :global(.lock-icon) {
+        flex-shrink: 0;
+    }
+
+    .locked-copy {
+        flex: 1;
+        min-width: 0;
     }
 
     .locked-box.muted {
@@ -586,6 +1176,29 @@
         margin: 0.15rem 0 0;
         font-size: 0.82rem;
         color: var(--muted);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
+
+    .change-btn {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.35rem;
+        padding: 0.42rem 0.75rem;
+        border-radius: 999px;
+        border: 1px solid rgba(56, 189, 248, 0.4);
+        background: rgba(7, 11, 20, 0.75);
+        color: var(--accent);
+        font-size: 0.78rem;
+        font-weight: 700;
+        cursor: pointer;
+        flex-shrink: 0;
+    }
+
+    .change-btn:disabled {
+        opacity: 0.5;
+        cursor: default;
     }
 
     .reveal {
@@ -594,28 +1207,6 @@
         align-items: center;
         gap: 0.7rem;
         text-align: center;
-    }
-
-    .solved-pill {
-        display: inline-flex;
-        align-items: center;
-        gap: 0.4rem;
-        padding: 0.4rem 0.9rem;
-        border-radius: 999px;
-        background: rgba(34, 197, 94, 0.16);
-        border: 1px solid rgba(34, 197, 94, 0.35);
-        color: #4ade80;
-        font-size: 0.84rem;
-        font-weight: 700;
-    }
-
-    .cover {
-        width: 168px;
-        height: 168px;
-        border-radius: 16px;
-        object-fit: cover;
-        border: 1px solid rgba(255, 255, 255, 0.15);
-        box-shadow: 0 14px 32px rgba(0, 0, 0, 0.5);
     }
 
     .reveal h2 {
@@ -697,6 +1288,34 @@
         font-weight: 600;
     }
 
+    .lb-end {
+        display: flex;
+        align-items: center;
+        gap: 0.5rem;
+    }
+
+    .mini-delta {
+        font-size: 0.74rem;
+        font-weight: 700;
+        padding: 0.15rem 0.5rem;
+        border-radius: 999px;
+    }
+
+    .mini-delta.correct {
+        background: rgba(34, 197, 94, 0.18);
+        color: #4ade80;
+    }
+
+    .mini-delta.partial {
+        background: rgba(250, 204, 21, 0.18);
+        color: #facc15;
+    }
+
+    .mini-delta.wrong {
+        background: rgba(239, 68, 68, 0.16);
+        color: #f87171;
+    }
+
     .rank {
         display: inline-flex;
         align-items: center;
@@ -709,13 +1328,17 @@
     .modal-backdrop {
         position: fixed;
         inset: 0;
+        width: 100vw;
+        height: 100dvh;
         background: rgba(4, 7, 14, 0.8);
         backdrop-filter: blur(6px);
+        -webkit-backdrop-filter: blur(6px);
         display: flex;
         align-items: center;
         justify-content: center;
         padding: 1rem;
-        z-index: 50;
+        z-index: 9999;
+        overflow-y: auto;
     }
 
     .modal {
@@ -725,6 +1348,7 @@
         padding: 1.5rem;
         max-width: 320px;
         width: 100%;
+        margin: auto;
         display: flex;
         flex-direction: column;
         gap: 0.75rem;
@@ -749,6 +1373,7 @@
         gap: 0.75rem;
         margin-top: 0.4rem;
     }
+
     .status-list {
         width: 100%;
         display: flex;
@@ -797,10 +1422,14 @@
         border-radius: 999px;
     }
 
-    .pill.thinking,
-    .pill.wrong {
+    .pill.thinking {
         background: var(--surface-2);
         color: var(--muted);
+    }
+
+    .pill.wrong {
+        background: rgba(239, 68, 68, 0.18);
+        color: #f87171;
     }
 
     .pill.locked {
