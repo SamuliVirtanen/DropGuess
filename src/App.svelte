@@ -82,6 +82,7 @@
     raceRule: "ranked",
     autoAdvance: false,
     turnBased: false,
+    remoteAudio: false,
     matchRule: "exact",
     regions: ["finnish", "international"],
     genres: ["pop", "rock", "hiphop", "electronic", "metal"],

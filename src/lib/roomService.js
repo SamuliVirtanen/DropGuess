@@ -73,6 +73,7 @@ export async function createRoom(hostId, initialSettings = {}) {
                 raceRule: 'ranked',
                 autoAdvance: false,
                 turnBased: false,
+                remoteAudio: false,
                 matchRule: 'exact', // 'exact' | 'song' | 'artist'
                 regions: ['finnish', 'international'],
                 genres: ['pop', 'rock', 'hiphop', 'electronic', 'metal'],

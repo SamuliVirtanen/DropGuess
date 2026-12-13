@@ -12,6 +12,9 @@
         EyeOff,
         Rewind,
         Volume1,
+        Volume2,
+        VolumeX,
+        Headphones,
         Calendar,
         Vote,
         Sparkles,
@@ -22,6 +25,13 @@
         Clock,
     } from "lucide-svelte";
     import { searchSongs } from "./itunes.js";
+    import {
+        loadTrack,
+        playSnippet,
+        continueToLoop,
+        stopAudio,
+        setVolume,
+    } from "./audioPlayer.js";
     import {
         submitGuess,
         submitSkip,
@@ -43,6 +53,7 @@
     const BREAKPOINTS = [1, 2, 4, 8, 15, 30];
     const POINTS = [1000, 800, 600, 400, 200, 100];
     const RACE_DURATION_S = 30;
+    const LOWPASS_FREQS = [250, 500, 900, 1600, 3500, null];
     const LOWPASS_LABELS = [
         "250 Hz",
         "500 Hz",
@@ -51,6 +62,7 @@
         "3.5 kHz",
         "Clear",
     ];
+    const LOWPASS_CLIP_S = 8;
     const MIN_YEAR = 1950;
     const MAX_YEAR = new Date().getFullYear();
     const DECADE_PRESETS = [
@@ -89,6 +101,17 @@
     let raceSecondsLeft = $state(RACE_DURATION_S);
     let selectedYear = $state(2000);
 
+    // Remote Audio playback state (only active on non-host devices when remoteAudio is on)
+    const savedVol = parseFloat(localStorage.getItem("dg_volume"));
+    let volume = $state(Number.isFinite(savedVol) ? savedVol : 0.8);
+    let lastNonZeroVolume = $state(
+        Number.isFinite(savedVol) && savedVol > 0 ? savedVol : 0.8,
+    );
+    let audioUnlocked = $state(false);
+    let loadedRemoteUrl = "";
+    let lastRemoteTrigger = 0;
+    let lastRemotePhase = "";
+
     let debounceTimer;
     let blurTimer;
     let activeController = null;
@@ -108,7 +131,15 @@
     let reverseInput = $derived(
         roomData?.meta?.settings?.reverseInput ?? "choices",
     );
+    let bluffDuration = $derived(roomData?.meta?.settings?.bluffDuration ?? 15);
+    let yearDuration = $derived(roomData?.meta?.settings?.yearDuration ?? 15);
     let raceRule = $derived(roomData?.meta?.settings?.raceRule ?? "ranked");
+    let remoteAudio = $derived(Boolean(roomData?.meta?.settings?.remoteAudio));
+    let isHostDevice = $derived(
+        !showProgress ||
+            Boolean(roomData?.meta?.hostId && roomData.meta.hostId === myId),
+    );
+    let shouldPlayRemoteAudio = $derived(remoteAudio && !isHostDevice);
     let choices = $derived(round?.choices ?? []);
     let showChoiceArtists = $derived(
         choices.length > 0 &&
@@ -172,6 +203,125 @@
                   .sort((a, b) => b.score - a.score)
             : [],
     );
+
+    function playRemoteModeClip(stepIdx) {
+        if (
+            gameMode === "race" ||
+            (gameMode === "multipleChoice" && choicePlayStyle === "full30")
+        ) {
+            playSnippet(30, true);
+        } else if (gameMode === "reverse") {
+            playSnippet(30, true, { reverse: true });
+        } else if (gameMode === "bluff") {
+            playSnippet(bluffDuration);
+        } else if (gameMode === "yearGuess") {
+            playSnippet(yearDuration);
+        } else if (gameMode === "lowpass") {
+            playSnippet(LOWPASS_CLIP_S, false, {
+                lowpassFreq: LOWPASS_FREQS[stepIdx],
+            });
+        } else {
+            playSnippet(BREAKPOINTS[stepIdx]);
+        }
+    }
+
+    async function ensureRemoteLoaded(url) {
+        if (!url) return false;
+        if (loadedRemoteUrl === url) return true;
+        try {
+            await loadTrack(url);
+            loadedRemoteUrl = url;
+            return true;
+        } catch (err) {
+            console.error("Failed to load remote audio:", err);
+            return false;
+        }
+    }
+
+    async function unlockRemoteAudio() {
+        hapticTap();
+        audioUnlocked = true;
+        setVolume(volume);
+        if (round?.previewUrl && (await ensureRemoteLoaded(round.previewUrl))) {
+            if (phase === "revealing") {
+                continueToLoop();
+            } else if (
+                phase === "guessing" ||
+                phase === "bluffing" ||
+                phase === "voting"
+            ) {
+                playRemoteModeClip(snippetIndex);
+            }
+        }
+    }
+
+    function handleVolumeChange(e) {
+        audioUnlocked = true;
+        volume = parseFloat(e.target.value);
+        if (volume > 0) {
+            lastNonZeroVolume = volume;
+        }
+        localStorage.setItem("dg_volume", String(volume));
+        setVolume(volume);
+    }
+
+    function toggleMute() {
+        hapticTap();
+        audioUnlocked = true;
+        if (volume > 0) {
+            lastNonZeroVolume = volume;
+            volume = 0;
+        } else {
+            volume = lastNonZeroVolume > 0 ? lastNonZeroVolume : 0.8;
+        }
+        localStorage.setItem("dg_volume", String(volume));
+        setVolume(volume);
+    }
+
+    // Keep audio volume synced on remote devices
+    $effect(() => {
+        if (shouldPlayRemoteAudio) {
+            setVolume(volume);
+        }
+    });
+
+    // Sync remote audio playback with host's previewUrl, playTrigger, and phase
+    $effect(() => {
+        if (!shouldPlayRemoteAudio) return;
+
+        const url = round?.previewUrl ?? "";
+        const trigger = round?.playTrigger ?? 0;
+        const currentPhase = phase;
+        const stepIdx = snippetIndex;
+
+        if (!url || currentPhase === "idle") {
+            stopAudio();
+            loadedRemoteUrl = "";
+            lastRemoteTrigger = 0;
+            lastRemotePhase = currentPhase;
+            return;
+        }
+
+        (async () => {
+            const ok = await ensureRemoteLoaded(url);
+            if (!ok) return;
+
+            if (currentPhase === "revealing") {
+                if (lastRemotePhase !== "revealing") {
+                    lastRemotePhase = "revealing";
+                    continueToLoop();
+                }
+            } else if (
+                trigger &&
+                (trigger !== lastRemoteTrigger ||
+                    currentPhase !== lastRemotePhase)
+            ) {
+                lastRemoteTrigger = trigger;
+                lastRemotePhase = currentPhase;
+                playRemoteModeClip(stepIdx);
+            }
+        })();
+    });
 
     function clampYear(val) {
         const num = Number(val);
@@ -342,6 +492,9 @@
             clearTimeout(debounceTimer);
             clearTimeout(blurTimer);
             activeController?.abort();
+            if (shouldPlayRemoteAudio) {
+                stopAudio();
+            }
         };
     });
 
@@ -421,6 +574,7 @@
 
     async function selectTrack(track) {
         if (isTurnBased && !isMyTurn) return;
+        audioUnlocked = true;
         clearTimeout(blurTimer);
         resetSearchState();
         isSearchFocused = false;
@@ -436,6 +590,7 @@
 
     async function selectChoice(option) {
         if (isTurnBased && !isMyTurn) return;
+        audioUnlocked = true;
         showSkipConfirm = false;
         hapticSelect();
         await submitGuess(roomCode, myId, {
@@ -450,6 +605,7 @@
     async function lockInYearGuess(e) {
         if (e) e.preventDefault();
         if (isTurnBased && !isMyTurn) return;
+        audioUnlocked = true;
         const cleanYear = clampYear(selectedYear);
         selectedYear = cleanYear;
         showSkipConfirm = false;
@@ -462,6 +618,7 @@
 
     async function handleVoteOption(option) {
         if (option.authorId === myId) return;
+        audioUnlocked = true;
         hapticSelect();
         await submitVote(roomCode, myId, option.id);
     }
@@ -500,6 +657,50 @@
 </script>
 
 <section class="card" in:fade={{ duration: 150 }}>
+    {#if shouldPlayRemoteAudio}
+        <div class="volume-bar">
+            <button
+                type="button"
+                class="mute-btn"
+                class:is-muted={volume === 0}
+                onclick={toggleMute}
+                aria-label={volume === 0 ? "Unmute audio" : "Mute audio"}
+                title={volume === 0 ? "Unmute" : "Mute"}
+            >
+                {#if volume === 0}
+                    <VolumeX size={16} />
+                {:else if volume < 0.5}
+                    <Volume1 size={16} />
+                {:else}
+                    <Volume2 size={16} />
+                {/if}
+            </button>
+            <input
+                type="range"
+                min="0"
+                max="1"
+                step="0.01"
+                value={volume}
+                oninput={handleVolumeChange}
+                aria-label="Volume"
+            />
+            <span class="vol-pct" class:is-muted={volume === 0}>
+                {volume === 0 ? "Muted" : `${Math.round(volume * 100)}%`}
+            </span>
+        </div>
+
+        {#if !audioUnlocked}
+            <button
+                type="button"
+                class="unlock-audio-btn"
+                onclick={unlockRemoteAudio}
+            >
+                <Headphones size={15} />
+                <span>Tap to Enable Audio on This Device</span>
+            </button>
+        {/if}
+    {/if}
+
     {#if phase === "idle" || !round}
         <div class="waiting">
             <h2>Get ready!</h2>
@@ -1780,6 +1981,88 @@
 </section>
 
 <style>
+    .volume-bar {
+        display: flex;
+        align-items: center;
+        gap: 0.65rem;
+        background: rgba(7, 11, 20, 0.65);
+        border: 1px solid var(--border);
+        padding: 0.45rem 0.85rem 0.45rem 0.5rem;
+        border-radius: 12px;
+        font-size: 0.82rem;
+        color: var(--muted);
+    }
+
+    .mute-btn {
+        width: 34px;
+        height: 34px;
+        border-radius: 9px;
+        border: 1px solid var(--border);
+        background: var(--surface-2);
+        color: var(--text);
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        cursor: pointer;
+        flex-shrink: 0;
+        user-select: none;
+        -webkit-tap-highlight-color: transparent;
+        transition:
+            transform 0.1s ease,
+            background-color 0.15s ease,
+            border-color 0.15s ease,
+            color 0.15s ease;
+    }
+
+    .mute-btn:hover {
+        border-color: rgba(56, 189, 248, 0.45);
+        color: var(--accent);
+    }
+
+    .mute-btn:active {
+        transform: scale(0.94);
+    }
+
+    .mute-btn.is-muted {
+        background: rgba(239, 68, 68, 0.16);
+        border-color: rgba(239, 68, 68, 0.42);
+        color: #f87171;
+    }
+
+    .volume-bar input[type="range"] {
+        flex: 1;
+    }
+
+    .vol-pct {
+        min-width: 42px;
+        text-align: right;
+        font-weight: 600;
+        color: var(--text);
+        font-variant-numeric: tabular-nums;
+    }
+
+    .vol-pct.is-muted {
+        color: #f87171;
+        font-size: 0.76rem;
+    }
+
+    .unlock-audio-btn {
+        width: 100%;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 0.5rem;
+        padding: 0.58rem 0.9rem;
+        border-radius: 11px;
+        border: 1px solid rgba(56, 189, 248, 0.45);
+        background: rgba(56, 189, 248, 0.14);
+        color: var(--accent);
+        font-family: inherit;
+        font-size: 0.82rem;
+        font-weight: 700;
+        cursor: pointer;
+    }
+
     .waiting {
         text-align: center;
         padding: 1rem 0;

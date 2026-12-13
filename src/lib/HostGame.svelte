@@ -156,6 +156,7 @@
     let yearDuration = $derived(roomData?.meta?.settings?.yearDuration ?? 15);
     let raceRule = $derived(roomData?.meta?.settings?.raceRule ?? "ranked");
     let autoAdvance = $derived(Boolean(roomData?.meta?.settings?.autoAdvance));
+    let remoteAudio = $derived(Boolean(roomData?.meta?.settings?.remoteAudio));
     let matchRule = $derived(roomData?.meta?.settings?.matchRule ?? "exact");
     let isChoiceMode = $derived(
         gameMode === "multipleChoice" ||
@@ -1201,6 +1202,10 @@
                     phase: "bluffing",
                     bluffOptions: null,
                 };
+            }
+
+            if (remoteAudio && currentTrack.previewUrl) {
+                extraRoundData.previewUrl = currentTrack.previewUrl;
             }
 
             if (isTurnBased && turnOrderPlayers.length > 0) {

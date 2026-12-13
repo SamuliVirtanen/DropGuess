@@ -7,6 +7,8 @@
         EyeOff,
         Rewind,
         Volume1,
+        Volume2,
+        Headphones,
         Calendar,
         Play,
         Hand,
@@ -95,6 +97,7 @@
     let matchRule = $derived(settings?.matchRule ?? "exact");
     let totalRounds = $derived(settings?.totalRounds ?? 10);
     let autoAdvance = $derived(Boolean(settings?.autoAdvance));
+    let remoteAudio = $derived(Boolean(settings?.remoteAudio));
     let turnBased = $derived(
         gameMode !== "bluff" && Boolean(settings?.turnBased),
     );
@@ -440,7 +443,7 @@
         {/if}
     </div>
 
-    <!-- 3. Rounds, Play Style & Flow -->
+    <!-- 3. Rounds, Play Style, Audio Output & Flow -->
     <div class="settings-block">
         <span class="block-label">Rounds</span>
         <div class="segmented four-col">
@@ -489,6 +492,37 @@
             >
                 <User size={14} />
                 <span>Turn-Based</span>
+            </button>
+        </div>
+    </div>
+
+    <div class="settings-block">
+        <div class="label-row">
+            <span class="block-label">Audio Output</span>
+            <span class="sub-hint">
+                {remoteAudio
+                    ? "Plays on every player's device (Remote)"
+                    : "Plays on host speaker only (Same room)"}
+            </span>
+        </div>
+        <div class="segmented two-col">
+            <button
+                type="button"
+                class="seg-btn with-icon"
+                class:selected={!remoteAudio}
+                onclick={() => applyWithHaptic({ remoteAudio: false })}
+            >
+                <Volume2 size={14} />
+                <span>Host Only</span>
+            </button>
+            <button
+                type="button"
+                class="seg-btn with-icon"
+                class:selected={remoteAudio}
+                onclick={() => applyWithHaptic({ remoteAudio: true })}
+            >
+                <Headphones size={14} />
+                <span>All Devices</span>
             </button>
         </div>
     </div>
