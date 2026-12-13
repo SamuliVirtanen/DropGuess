@@ -5,6 +5,8 @@
         Zap,
         ListChecks,
         EyeOff,
+        Rewind,
+        Volume1,
         Play,
         Hand,
         Music,
@@ -51,6 +53,22 @@
             description:
                 "Submit a fake song to fool friends, then spot the real one",
             icon: EyeOff,
+        },
+        {
+            id: "reverse",
+            title: "Reverse Audio",
+            tag: "30s Backwards",
+            description:
+                "Full 30s plays backwards — race to guess 1st, 2nd, 3rd",
+            icon: Rewind,
+        },
+        {
+            id: "lowpass",
+            title: "Nightclub Bathroom",
+            tag: "Low-Pass",
+            description:
+                "Muffled through a club wall — each step clears the sound",
+            icon: Volume1,
         },
     ];
 

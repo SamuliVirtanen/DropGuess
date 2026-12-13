@@ -10,6 +10,8 @@
         Zap,
         ListChecks,
         EyeOff,
+        Rewind,
+        Volume1,
         Vote,
         Sparkles,
         XCircle,
@@ -40,6 +42,14 @@
     const BREAKPOINTS = [1, 2, 4, 8, 15, 30];
     const POINTS = [1000, 800, 600, 400, 200, 100];
     const RACE_DURATION_S = 30;
+    const LOWPASS_LABELS = [
+        "250 Hz",
+        "500 Hz",
+        "900 Hz",
+        "1.6 kHz",
+        "3.5 kHz",
+        "Clear",
+    ];
 
     function portal(node) {
         if (typeof document !== "undefined") {
@@ -89,6 +99,14 @@
     let guesses = $derived(roomData?.guesses ?? {});
     let votes = $derived(roomData?.votes ?? {});
     let myScore = $derived(roomData?.players?.[myId]?.score ?? 0);
+    let isStepBasedMode = $derived(
+        gameMode === "classic" ||
+            gameMode === "multipleChoice" ||
+            gameMode === "lowpass",
+    );
+    let isRaceStyleMode = $derived(
+        gameMode === "race" || gameMode === "reverse",
+    );
 
     let votedOption = $derived(
         bluffOptions.find((o) => o.id === myVote?.optionId) ?? null,
@@ -148,13 +166,9 @@
         }
     });
 
-    // Live 30s progress bar in Speed Race mode
+    // Live 30s progress bar in Speed Race & Reverse Audio modes
     $effect(() => {
-        if (
-            gameMode !== "race" ||
-            phase !== "guessing" ||
-            !round?.playTrigger
-        ) {
+        if (!isRaceStyleMode || phase !== "guessing" || !round?.playTrigger) {
             raceElapsed = 0;
             return;
         }
@@ -200,7 +214,7 @@
                     lastHapticKey = key;
                     hapticSuccess();
                 }
-            } else if (myGuess?.status === "wrong" && gameMode === "race") {
+            } else if (myGuess?.status === "wrong" && isRaceStyleMode) {
                 const key = `${roundNum}_wrong_${myGuess.wrongAt ?? myGuess.submittedAt}`;
                 if (lastHapticKey !== key) {
                     lastHapticKey = key;
@@ -263,7 +277,6 @@
     }
 
     function handleSearchBlur() {
-        // Delay slightly so tapping a suggestion or clear button registers before focus state clears
         blurTimer = setTimeout(() => {
             isSearchFocused = false;
         }, 180);
@@ -707,11 +720,21 @@
                                 {raceRule === "first" ? "First Wins" : "Race"}
                             </span>
                         </span>
+                    {:else if gameMode === "reverse"}
+                        <span class="badge reverse-badge">
+                            <Rewind size={12} />
+                            <span>Reverse Race</span>
+                        </span>
                     {:else}
                         {#if gameMode === "multipleChoice"}
                             <span class="badge choice-badge">
                                 <ListChecks size={12} />
                                 <span>Easy</span>
+                            </span>
+                        {:else if gameMode === "lowpass"}
+                            <span class="badge lowpass-badge">
+                                <Volume1 size={12} />
+                                <span>{LOWPASS_LABELS[snippetIndex]}</span>
                             </span>
                         {/if}
                         <span class="badge">{POINTS[snippetIndex]}p</span>
@@ -720,7 +743,19 @@
             </div>
 
             {#if showProgress}
-                {#if gameMode === "classic" || gameMode === "multipleChoice"}
+                {#if gameMode === "lowpass"}
+                    <div class="filter-steps">
+                        {#each LOWPASS_LABELS as label, idx}
+                            <div
+                                class="filter-step"
+                                class:passed={idx < snippetIndex}
+                                class:current={idx === snippetIndex}
+                            >
+                                <span>{label}</span>
+                            </div>
+                        {/each}
+                    </div>
+                {:else if isStepBasedMode}
                     <SnippetProgress
                         breakpoints={BREAKPOINTS}
                         {snippetIndex}
@@ -731,6 +766,7 @@
                         <div class="race-track">
                             <div
                                 class="race-fill"
+                                class:reverse-fill={gameMode === "reverse"}
                                 style={`transform: scaleX(${raceElapsed / RACE_DURATION_S})`}
                             ></div>
                         </div>
@@ -752,7 +788,7 @@
                     <Lock size={18} class="lock-icon" />
                     <div class="locked-copy">
                         <strong>
-                            {gameMode === "race" ? "Checking..." : "Locked In"}
+                            {isRaceStyleMode ? "Checking..." : "Locked In"}
                         </strong>
                         <p>
                             {myGuess.title}{myGuess.artist
@@ -760,7 +796,7 @@
                                 : ""}
                         </p>
                     </div>
-                    {#if gameMode === "classic" || gameMode === "multipleChoice"}
+                    {#if isStepBasedMode}
                         <button
                             type="button"
                             class="change-btn"
@@ -780,7 +816,7 @@
                     <MinusCircle size={18} />
                     <div class="locked-copy">
                         <strong>Skipped</strong>
-                        <p>Waiting for next clip...</p>
+                        <p>Waiting for next step...</p>
                     </div>
                 </div>
             {:else if gameMode === "multipleChoice"}
@@ -815,7 +851,7 @@
                     <span>Skip</span>
                 </button>
             {:else}
-                {#if myGuess?.status === "wrong" && gameMode === "race"}
+                {#if myGuess?.status === "wrong" && isRaceStyleMode}
                     {#key myGuess.wrongAt ?? myGuess.submittedAt}
                         <div class="wrong-alert">
                             <XCircle size={20} />
@@ -1259,7 +1295,7 @@
                 <p>
                     {gameMode === "bluff"
                         ? "You won't submit a decoy, but you can still vote."
-                        : "You won't be able to guess this clip."}
+                        : "You won't be able to guess this song."}
                 </p>
                 <div class="modal-actions">
                     <button
@@ -1339,6 +1375,51 @@
         color: #c084fc;
     }
 
+    .reverse-badge {
+        background: rgba(244, 114, 182, 0.15);
+        border-color: rgba(244, 114, 182, 0.35);
+        color: #f472b6;
+    }
+
+    .lowpass-badge {
+        background: rgba(45, 212, 191, 0.15);
+        border-color: rgba(45, 212, 191, 0.35);
+        color: #2dd4bf;
+    }
+
+    /* Nightclub Bathroom Filter Stepper */
+    .filter-steps {
+        display: grid;
+        grid-template-columns: repeat(6, 1fr);
+        gap: 0.3rem;
+    }
+
+    .filter-step {
+        padding: 0.36rem 0.18rem;
+        border-radius: 8px;
+        background: rgba(7, 11, 20, 0.65);
+        border: 1px solid var(--border);
+        color: var(--muted);
+        font-size: 0.65rem;
+        font-weight: 700;
+        text-align: center;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
+
+    .filter-step.passed {
+        background: rgba(45, 212, 191, 0.12);
+        border-color: rgba(45, 212, 191, 0.3);
+        color: #5eead4;
+    }
+
+    .filter-step.current {
+        background: rgba(45, 212, 191, 0.22);
+        border-color: rgba(45, 212, 191, 0.6);
+        color: #2dd4bf;
+    }
+
     .bluff-prompt {
         margin: 0;
         font-size: 0.86rem;
@@ -1378,7 +1459,7 @@
         margin-top: 0.12rem;
     }
 
-    /* Multiple Choice & Bluff Voting Buttons — flow naturally with page scroll */
+    /* Multiple Choice & Bluff Voting Buttons */
     .choice-list {
         display: flex;
         flex-direction: column;
@@ -1620,6 +1701,10 @@
         background: linear-gradient(90deg, #facc15, #38bdf8);
         transform-origin: left center;
         will-change: transform;
+    }
+
+    .race-fill.reverse-fill {
+        background: linear-gradient(90deg, #f472b6, #38bdf8);
     }
 
     .race-time {

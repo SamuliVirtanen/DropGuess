@@ -1,222 +1,314 @@
 // src/lib/audioPlayer.js
 
 let audioCtx = null;
-let trackGain = null;
-let compressor = null;
 let masterGain = null;
-let currentVolume = 0.8;
+let compressor = null;
+
 let currentBuffer = null;
-let silenceOffset = 0;
-let activeSources = new Set();
-let loopTimer = null;
+let reversedBuffer = null;
+let currentUrl = "";
+let startOffset = 0;
+let endOffset = 30;
+let trackGainMultiplier = 1.0;
+let masterVolume = 0.8;
 
-// Track current playback position for seamless reveal continuation
-let lastStartTime = 0;
-let lastStartOffset = 0;
+let activeSource = null;
+let activeEnvelopeGain = null;
+let stopTimer = null;
+let activeLoadController = null;
 
-function getContext() {
+function ensureAudioContext() {
+    if (typeof window === "undefined") return null;
+
     if (!audioCtx) {
-        audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        const AudioContextClass =
+            window.AudioContext || window.webkitAudioContext;
+        if (!AudioContextClass) return null;
 
-        trackGain = audioCtx.createGain();
-        trackGain.gain.value = 1;
+        audioCtx = new AudioContextClass();
 
         compressor = audioCtx.createDynamicsCompressor();
-        compressor.threshold.value = -14;
-        compressor.knee.value = 12;
-        compressor.ratio.value = 4;
-        compressor.attack.value = 0.005;
-        compressor.release.value = 0.2;
+        compressor.threshold.setValueAtTime(-18, audioCtx.currentTime);
+        compressor.knee.setValueAtTime(12, audioCtx.currentTime);
+        compressor.ratio.setValueAtTime(4, audioCtx.currentTime);
+        compressor.attack.setValueAtTime(0.005, audioCtx.currentTime);
+        compressor.release.setValueAtTime(0.15, audioCtx.currentTime);
 
         masterGain = audioCtx.createGain();
-        masterGain.gain.value = currentVolume;
+        masterGain.gain.setValueAtTime(masterVolume, audioCtx.currentTime);
 
-        trackGain.connect(compressor);
         compressor.connect(masterGain);
         masterGain.connect(audioCtx.destination);
     }
-    if (audioCtx.state === 'suspended') {
-        audioCtx.resume();
+
+    if (audioCtx.state === "suspended") {
+        audioCtx.resume().catch(() => { });
     }
+
     return audioCtx;
 }
 
-function findSilenceOffset(audioBuffer, threshold = 0.015) {
-    const channelData = audioBuffer.getChannelData(0);
-    const sampleRate = audioBuffer.sampleRate;
+function analyzeBuffer(buffer) {
+    const sampleRate = buffer.sampleRate;
+    const channel = buffer.getChannelData(0);
+    const totalSamples = channel.length;
+    const windowSize = Math.max(1, Math.floor(sampleRate * 0.05)); // 50ms windows
 
-    for (let i = 0; i < channelData.length; i++) {
-        if (Math.abs(channelData[i]) > threshold) {
-            return Math.max(0, i / sampleRate - 0.02);
+    let firstAudibleSample = 0;
+    const maxStartSample = Math.min(totalSamples, Math.floor(sampleRate * 4));
+
+    for (let i = 0; i < maxStartSample; i += windowSize) {
+        let sumSq = 0;
+        const end = Math.min(i + windowSize, totalSamples);
+        for (let j = i; j < end; j++) {
+            const s = channel[j];
+            sumSq += s * s;
+        }
+        const rms = Math.sqrt(sumSq / (end - i));
+        if (rms > 0.012) {
+            firstAudibleSample = i;
+            break;
         }
     }
-    return 0;
-}
 
-function computeTrackGain(audioBuffer, startOffset = 0) {
-    const numChannels = audioBuffer.numberOfChannels;
-    const sampleRate = audioBuffer.sampleRate;
-    const startSample = Math.min(
-        audioBuffer.length - 1,
-        Math.max(0, Math.floor(startOffset * sampleRate))
+    let lastAudibleSample = totalSamples;
+    const minEndSample = Math.min(
+        totalSamples,
+        firstAudibleSample + Math.floor(sampleRate * 2),
     );
 
-    let sumSquares = 0;
+    for (let i = totalSamples - windowSize; i > minEndSample; i -= windowSize) {
+        let sumSq = 0;
+        const end = Math.min(i + windowSize, totalSamples);
+        for (let j = i; j < end; j++) {
+            const s = channel[j];
+            sumSq += s * s;
+        }
+        const rms = Math.sqrt(sumSq / (end - i));
+        if (rms > 0.008) {
+            lastAudibleSample = end;
+            break;
+        }
+    }
+
+    // Measure overall RMS loudness across the audible slice for volume leveling
+    let totalSumSq = 0;
+    const sliceLen = Math.max(1, lastAudibleSample - firstAudibleSample);
+    const step = Math.max(1, Math.floor(sliceLen / 40000));
     let count = 0;
 
+    for (let i = firstAudibleSample; i < lastAudibleSample; i += step) {
+        const s = channel[i];
+        totalSumSq += s * s;
+        count++;
+    }
+
+    const trackRms = Math.sqrt(totalSumSq / Math.max(1, count));
+    const targetRms = 0.16;
+    const rawMultiplier = trackRms > 0.005 ? targetRms / trackRms : 1.0;
+
+    return {
+        startSec: firstAudibleSample / sampleRate,
+        endSec: lastAudibleSample / sampleRate,
+        gainMultiplier: Math.min(1.65, Math.max(0.55, rawMultiplier)),
+    };
+}
+
+function getReversedBuffer(ctx) {
+    if (!currentBuffer) return null;
+    if (reversedBuffer) return reversedBuffer;
+
+    const sampleRate = currentBuffer.sampleRate;
+    const numChannels = currentBuffer.numberOfChannels;
+    const startSample = Math.floor(startOffset * sampleRate);
+    const endSample = Math.min(
+        currentBuffer.length,
+        Math.floor(endOffset * sampleRate),
+    );
+    const sliceLength = Math.max(1, endSample - startSample);
+
+    const rev = ctx.createBuffer(numChannels, sliceLength, sampleRate);
+
     for (let ch = 0; ch < numChannels; ch++) {
-        const data = audioBuffer.getChannelData(ch);
-        for (let i = startSample; i < data.length; i += 4) {
-            const sample = data[i];
-            sumSquares += sample * sample;
-            count++;
+        const src = currentBuffer.getChannelData(ch);
+        const dst = rev.getChannelData(ch);
+        for (let i = 0; i < sliceLength; i++) {
+            dst[i] = src[endSample - 1 - i];
         }
     }
 
-    if (count === 0) return 1;
-    const rms = Math.sqrt(sumSquares / count);
-    if (rms < 0.005) return 1;
-
-    const TARGET_RMS = 0.16;
-    const rawGain = TARGET_RMS / rms;
-    return Math.min(2.4, Math.max(0.45, rawGain));
-}
-
-export async function loadTrack(previewUrl) {
-    stopAudio();
-    const ctx = getContext();
-
-    const response = await fetch(previewUrl);
-    const arrayBuffer = await response.arrayBuffer();
-    currentBuffer = await ctx.decodeAudioData(arrayBuffer);
-    silenceOffset = findSilenceOffset(currentBuffer);
-
-    const leveledGain = computeTrackGain(currentBuffer, silenceOffset);
-    if (trackGain) {
-        trackGain.gain.setValueAtTime(leveledGain, ctx.currentTime);
-    }
-
-    return currentBuffer.duration;
-}
-
-// Fades completely down to silence, pauses briefly, then rises back up
-function startFadeLoop(fadeSeconds = 1.5, pauseSeconds = 0.15, isFirstPass = true, startOffset = silenceOffset) {
-    if (!currentBuffer) return;
-
-    const ctx = getContext();
-    const source = ctx.createBufferSource();
-    const gainNode = ctx.createGain();
-
-    source.buffer = currentBuffer;
-    source.connect(gainNode);
-    gainNode.connect(trackGain);
-
-    const now = ctx.currentTime;
-    const offset = isFirstPass ? startOffset : silenceOffset;
-    const playDuration = Math.max(0.5, currentBuffer.duration - offset);
-    const fade = Math.min(fadeSeconds, playDuration / 3);
-
-    if (isFirstPass) {
-        gainNode.gain.setValueAtTime(1, now);
-    } else {
-        gainNode.gain.setValueAtTime(0, now);
-        gainNode.gain.linearRampToValueAtTime(1, now + fade);
-    }
-
-    gainNode.gain.setValueAtTime(1, now + playDuration - fade);
-    gainNode.gain.linearRampToValueAtTime(0, now + playDuration);
-
-    lastStartTime = now;
-    lastStartOffset = offset;
-
-    source.start(now, offset, playDuration);
-    activeSources.add(source);
-
-    source.onended = () => {
-        activeSources.delete(source);
-    };
-
-    loopTimer = setTimeout(() => {
-        startFadeLoop(fadeSeconds, pauseSeconds, false, silenceOffset);
-    }, (playDuration + pauseSeconds) * 1000);
-}
-
-export function playSnippet(durationSeconds, loop = false) {
-    if (!currentBuffer) return;
-    stopAudio();
-
-    if (loop) {
-        startFadeLoop(1.5, 0.15, true, silenceOffset);
-        return;
-    }
-
-    const ctx = getContext();
-    const source = ctx.createBufferSource();
-    const gainNode = ctx.createGain();
-
-    source.buffer = currentBuffer;
-    source.connect(gainNode);
-    gainNode.connect(trackGain);
-
-    const now = ctx.currentTime;
-    const maxAvailable = Math.max(0.1, currentBuffer.duration - silenceOffset);
-    const playDuration = Math.min(durationSeconds, maxAvailable);
-
-    gainNode.gain.setValueAtTime(1, now);
-    if (playDuration > 0.1) {
-        gainNode.gain.setValueAtTime(1, now + playDuration - 0.03);
-        gainNode.gain.linearRampToValueAtTime(0, now + playDuration);
-    }
-
-    lastStartTime = now;
-    lastStartOffset = silenceOffset;
-
-    source.start(now, silenceOffset, playDuration);
-    activeSources.add(source);
-
-    source.onended = () => {
-        activeSources.delete(source);
-    };
-}
-
-// Continues from the exact current playback position into the reveal fade-loop
-export function continueToLoop() {
-    if (!currentBuffer) return;
-
-    const ctx = getContext();
-    let resumeOffset = silenceOffset;
-
-    if (activeSources.size > 0) {
-        const currentPos = lastStartOffset + (ctx.currentTime - lastStartTime);
-        if (currentPos > silenceOffset && currentPos < currentBuffer.duration - 0.5) {
-            resumeOffset = currentPos;
-        }
-    }
-
-    stopAudio();
-    startFadeLoop(1.5, 0.15, true, resumeOffset);
-}
-
-export function stopAudio() {
-    if (loopTimer) {
-        clearTimeout(loopTimer);
-        loopTimer = null;
-    }
-
-    for (const source of activeSources) {
-        try {
-            source.stop();
-            source.disconnect();
-        } catch {
-            // Ignore if already stopped
-        }
-    }
-    activeSources.clear();
+    reversedBuffer = rev;
+    return reversedBuffer;
 }
 
 export function setVolume(value) {
-    currentVolume = Math.max(0, Math.min(1, value));
-    if (masterGain && audioCtx) {
-        masterGain.gain.setTargetAtTime(currentVolume, audioCtx.currentTime, 0.02);
+    const clamped = Math.min(1, Math.max(0, Number(value) || 0));
+    masterVolume = clamped;
+
+    if (audioCtx && masterGain) {
+        masterGain.gain.setTargetAtTime(clamped, audioCtx.currentTime, 0.02);
     }
+}
+
+export function stopAudio() {
+    clearTimeout(stopTimer);
+    stopTimer = null;
+
+    if (activeSource) {
+        try {
+            activeSource.onended = null;
+            activeSource.stop();
+            activeSource.disconnect();
+        } catch {
+            // Already stopped
+        }
+        activeSource = null;
+    }
+
+    if (activeEnvelopeGain) {
+        try {
+            activeEnvelopeGain.disconnect();
+        } catch {
+            // Already disconnected
+        }
+        activeEnvelopeGain = null;
+    }
+}
+
+export async function loadTrack(previewUrl) {
+    if (!previewUrl) {
+        throw new Error("Missing preview URL.");
+    }
+
+    const ctx = ensureAudioContext();
+    if (!ctx) {
+        throw new Error("Web Audio is not supported in this browser.");
+    }
+
+    if (currentBuffer && currentUrl === previewUrl) {
+        return true;
+    }
+
+    activeLoadController?.abort();
+    const controller = new AbortController();
+    activeLoadController = controller;
+
+    stopAudio();
+    currentBuffer = null;
+    reversedBuffer = null;
+    currentUrl = "";
+
+    const response = await fetch(previewUrl, { signal: controller.signal });
+    if (!response.ok) {
+        throw new Error(`Audio fetch failed (${response.status})`);
+    }
+
+    const arrayBuffer = await response.arrayBuffer();
+    const decoded = await ctx.decodeAudioData(arrayBuffer);
+
+    if (activeLoadController !== controller) {
+        return false;
+    }
+
+    const analysis = analyzeBuffer(decoded);
+    currentBuffer = decoded;
+    reversedBuffer = null;
+    currentUrl = previewUrl;
+    startOffset = analysis.startSec;
+    endOffset = analysis.endSec;
+    trackGainMultiplier = analysis.gainMultiplier;
+
+    return true;
+}
+
+/**
+ * Plays a snippet of the loaded track.
+ * @param {number} seconds - Clip duration in seconds
+ * @param {boolean} isLoop - Whether to loop continuously
+ * @param {{ reverse?: boolean, lowpassFreq?: number | null }} options
+ */
+export function playSnippet(seconds, isLoop = false, options = {}) {
+    const ctx = ensureAudioContext();
+    if (!ctx || !currentBuffer) return;
+
+    stopAudio();
+
+    const useReverse = Boolean(options?.reverse);
+    const lowpassFreq =
+        typeof options?.lowpassFreq === "number" && options.lowpassFreq > 0
+            ? options.lowpassFreq
+            : null;
+
+    const buffer = useReverse ? getReversedBuffer(ctx) : currentBuffer;
+    if (!buffer) return;
+
+    const offset = useReverse ? 0 : startOffset;
+    const availableDuration = Math.max(0.25, buffer.duration - offset);
+    const playDuration = isLoop
+        ? availableDuration
+        : Math.min(seconds, availableDuration);
+
+    const source = ctx.createBufferSource();
+    source.buffer = buffer;
+    source.loop = Boolean(isLoop);
+
+    if (isLoop) {
+        source.loopStart = offset;
+        source.loopEnd = useReverse
+            ? buffer.duration
+            : Math.max(offset + 1, endOffset);
+    }
+
+    const envelopeGain = ctx.createGain();
+    const now = ctx.currentTime;
+    const targetGain = trackGainMultiplier;
+
+    envelopeGain.gain.setValueAtTime(0.0001, now);
+    envelopeGain.gain.linearRampToValueAtTime(targetGain, now + 0.025);
+
+    if (!isLoop) {
+        const fadeOutDuration = Math.min(0.14, playDuration * 0.25);
+        const fadeOutStart = Math.max(now + 0.03, now + playDuration - fadeOutDuration);
+        envelopeGain.gain.setValueAtTime(targetGain, fadeOutStart);
+        envelopeGain.gain.linearRampToValueAtTime(0.0001, now + playDuration);
+    }
+
+    if (lowpassFreq) {
+        const filterNode = ctx.createBiquadFilter();
+        filterNode.type = "lowpass";
+        filterNode.frequency.setValueAtTime(lowpassFreq, now);
+        filterNode.Q.setValueAtTime(1.15, now);
+
+        source.connect(filterNode);
+        filterNode.connect(envelopeGain);
+    } else {
+        source.connect(envelopeGain);
+    }
+
+    envelopeGain.connect(compressor);
+
+    activeSource = source;
+    activeEnvelopeGain = envelopeGain;
+
+    source.onended = () => {
+        if (activeSource === source) {
+            activeSource = null;
+            activeEnvelopeGain = null;
+        }
+    };
+
+    source.start(now, offset);
+
+    if (!isLoop) {
+        source.stop(now + playDuration + 0.03);
+        stopTimer = setTimeout(() => {
+            if (activeSource === source) {
+                stopAudio();
+            }
+        }, (playDuration + 0.06) * 1000);
+    }
+}
+
+export function continueToLoop() {
+    playSnippet(30, true, { reverse: false, lowpassFreq: null });
 }

@@ -4,6 +4,7 @@
     import {
         Volume2,
         VolumeX,
+        Volume1,
         RotateCcw,
         SkipForward,
         Eye,
@@ -19,6 +20,7 @@
         Zap,
         ListChecks,
         EyeOff,
+        Rewind,
         Vote,
         Shuffle,
         Disc3,
@@ -60,6 +62,16 @@
     const BREAKPOINTS = [1, 2, 4, 8, 15, 30];
     const POINTS = [1000, 800, 600, 400, 200, 100];
     const RACE_DURATION_S = 30;
+    const LOWPASS_FREQS = [250, 500, 900, 1600, 3500, null];
+    const LOWPASS_LABELS = [
+        "250 Hz",
+        "500 Hz",
+        "900 Hz",
+        "1.6 kHz",
+        "3.5 kHz",
+        "Clear",
+    ];
+    const LOWPASS_CLIP_S = 8;
     const BLUFF_SPOT_POINTS = 500;
     const BLUFF_FOOL_POINTS = 250;
 
@@ -133,6 +145,14 @@
     let autoAdvance = $derived(Boolean(roomData?.meta?.settings?.autoAdvance));
     let matchRule = $derived(roomData?.meta?.settings?.matchRule ?? "exact");
     let isLastRound = $derived((round?.roundNumber ?? 0) >= totalRounds);
+    let isStepBasedMode = $derived(
+        gameMode === "classic" ||
+            gameMode === "multipleChoice" ||
+            gameMode === "lowpass",
+    );
+    let isRaceStyleMode = $derived(
+        gameMode === "race" || gameMode === "reverse",
+    );
 
     let players = $derived(
         roomData?.players
@@ -157,8 +177,7 @@
                 return false;
             }
             const st = guesses[p.id]?.status;
-            if (gameMode === "race")
-                return st !== "correct" && st !== "skipped";
+            if (isRaceStyleMode) return st !== "correct" && st !== "skipped";
             return !st;
         }),
     );
@@ -179,6 +198,27 @@
             localStorage.setItem("dg_hide_ios_tip", "1");
         } catch {
             // Ignore storage errors
+        }
+    }
+
+    function playCurrentModeClip(stepIdx) {
+        if (gameMode === "race") {
+            playSnippet(30, true);
+            isPlayingClip = true;
+        } else if (gameMode === "reverse") {
+            playSnippet(30, true, { reverse: true });
+            isPlayingClip = true;
+        } else if (gameMode === "bluff") {
+            playSnippet(bluffDuration);
+            triggerPlayVisual(bluffDuration);
+        } else if (gameMode === "lowpass") {
+            playSnippet(LOWPASS_CLIP_S, false, {
+                lowpassFreq: LOWPASS_FREQS[stepIdx],
+            });
+            triggerPlayVisual(LOWPASS_CLIP_S);
+        } else {
+            playSnippet(BREAKPOINTS[stepIdx]);
+            triggerPlayVisual(BREAKPOINTS[stepIdx]);
         }
     }
 
@@ -302,17 +342,14 @@
                 entry.streak += 1;
                 entry.bestStreak = Math.max(entry.bestStreak, entry.streak);
 
-                if (
-                    (gameMode === "classic" || gameMode === "multipleChoice") &&
-                    typeof g.snippetIndex === "number"
-                ) {
+                if (isStepBasedMode && typeof g.snippetIndex === "number") {
                     if (
                         entry.bestSnippet === null ||
                         g.snippetIndex < entry.bestSnippet
                     ) {
                         entry.bestSnippet = g.snippetIndex;
                     }
-                } else if (gameMode === "race" && g.submittedAt && roundStart) {
+                } else if (isRaceStyleMode && g.submittedAt && roundStart) {
                     const elapsedMs = Math.max(200, g.submittedAt - roundStart);
                     if (
                         entry.fastestRaceMs === null ||
@@ -364,21 +401,28 @@
             }
 
             if (
-                (gameMode === "classic" || gameMode === "multipleChoice") &&
+                isStepBasedMode &&
                 s.bestSnippet !== null &&
                 s.bestSnippet < fastestValue
             ) {
                 fastestValue = s.bestSnippet;
                 fastestPlayerId = p.id;
-                fastestLabel = `${BREAKPOINTS[s.bestSnippet]}s Clip Wonder`;
+                if (gameMode === "lowpass") {
+                    fastestLabel = `Solved at ${LOWPASS_LABELS[s.bestSnippet]}`;
+                } else {
+                    fastestLabel = `${BREAKPOINTS[s.bestSnippet]}s Clip Wonder`;
+                }
             } else if (
-                gameMode === "race" &&
+                isRaceStyleMode &&
                 s.fastestRaceMs !== null &&
                 s.fastestRaceMs < fastestValue
             ) {
                 fastestValue = s.fastestRaceMs;
                 fastestPlayerId = p.id;
-                fastestLabel = `Fastest: ${(s.fastestRaceMs / 1000).toFixed(1)}s`;
+                fastestLabel =
+                    gameMode === "reverse"
+                        ? `Fastest Reverse: ${(s.fastestRaceMs / 1000).toFixed(1)}s`
+                        : `Fastest: ${(s.fastestRaceMs / 1000).toFixed(1)}s`;
             }
 
             if (s.bestStreak > topStreak) {
@@ -408,7 +452,7 @@
             badges[streakPlayerId] = `${topStreak}x Streak`;
         }
         if (sharpPlayerId && !badges[sharpPlayerId]) {
-            badges[sharpPlayerId] = `${topCorrect}/${totalRounds} Spotted`;
+            badges[sharpPlayerId] = `${topCorrect}/${totalRounds} Exact`;
         }
         if (closePlayerId && !badges[closePlayerId]) {
             badges[closePlayerId] = `Close Call (${topPartial})`;
@@ -446,13 +490,9 @@
         return () => clearAllTimers();
     });
 
-    // Live 30s progress bar in Speed Race mode
+    // Live 30s progress bar in Speed Race & Reverse Audio modes
     $effect(() => {
-        if (
-            gameMode !== "race" ||
-            phase !== "guessing" ||
-            !round?.playTrigger
-        ) {
+        if (!isRaceStyleMode || phase !== "guessing" || !round?.playTrigger) {
             raceElapsed = 0;
             return;
         }
@@ -475,7 +515,7 @@
         return () => cancelAnimationFrame(rafId);
     });
 
-    // Live submission evaluation (Classic / Multiple Choice / Race / Music Bluff decoy checks)
+    // Live submission evaluation
     $effect(() => {
         if (!currentTrack || !round) return;
 
@@ -549,7 +589,7 @@
                     return;
                 }
 
-                if (gameMode === "race") {
+                if (isRaceStyleMode) {
                     const rank = correctCount + 1;
                     const pts = Math.max(100, 1000 - correctCount * 200);
                     correctCount++;
@@ -566,7 +606,7 @@
                         reveal: revealPayload,
                     });
                 }
-            } else if (gameMode === "race") {
+            } else if (isRaceStyleMode) {
                 updateGuess(roomCode, pid, {
                     status: "wrong",
                     wrongAt: Date.now(),
@@ -597,10 +637,7 @@
 
         if (phase !== "guessing") return;
 
-        if (
-            (gameMode === "classic" || gameMode === "multipleChoice") &&
-            allActed
-        ) {
+        if (isStepBasedMode && allActed) {
             clearTimeout(autoReplayTimer);
             clearTimeout(autoAdvanceTimer);
             autoAdvanceTimer = setTimeout(() => {
@@ -610,7 +647,11 @@
                     handleNextSnippet();
                 }
             }, 900);
-        } else if (gameMode === "race" && raceRule === "ranked" && allActed) {
+        } else if (
+            ((gameMode === "race" && raceRule === "ranked") ||
+                gameMode === "reverse") &&
+            allActed
+        ) {
             clearTimeout(autoAdvanceTimer);
             autoAdvanceTimer = setTimeout(() => {
                 handleReveal();
@@ -618,13 +659,15 @@
         }
     });
 
-    // Auto-Play: Speed Race (Order of Finish) auto-starts next song after playing out the current one
+    // Auto-Play: Ranked Race / Reverse Race auto-starts next song after playing out the current one
     $effect(() => {
         if (
             !autoAdvance ||
             phase !== "revealing" ||
-            gameMode !== "race" ||
-            raceRule !== "ranked" ||
+            !(
+                (gameMode === "race" && raceRule === "ranked") ||
+                gameMode === "reverse"
+            ) ||
             isLastRound
         ) {
             return;
@@ -646,18 +689,11 @@
         clipTimer = setTimeout(() => {
             isPlayingClip = false;
 
-            // Auto-Play: replay current clip after 5s of silence
             const canAutoReplay =
-                (gameMode === "classic" || gameMode === "multipleChoice") &&
-                phase === "guessing";
-            const canAutoReplayBluff =
-                gameMode === "bluff" && phase === "bluffing";
+                (isStepBasedMode && phase === "guessing") ||
+                (gameMode === "bluff" && phase === "bluffing");
 
-            if (
-                autoAdvance &&
-                (canAutoReplay || canAutoReplayBluff) &&
-                !allActed
-            ) {
+            if (autoAdvance && canAutoReplay && !allActed) {
                 autoReplayTimer = setTimeout(() => {
                     if (
                         (phase === "guessing" || phase === "bluffing") &&
@@ -833,17 +869,7 @@
             }
 
             await startRound(roomCode, targetRoundNum, extraRoundData);
-
-            if (gameMode === "race") {
-                playSnippet(30, true);
-                isPlayingClip = true;
-            } else if (gameMode === "bluff") {
-                playSnippet(bluffDuration);
-                triggerPlayVisual(bluffDuration);
-            } else {
-                playSnippet(BREAKPOINTS[0]);
-                triggerPlayVisual(BREAKPOINTS[0]);
-            }
+            playCurrentModeClip(0);
         } catch (err) {
             console.error("Failed to load round:", err);
             hapticError();
@@ -888,7 +914,6 @@
             });
         }
 
-        // If nobody submitted a decoy, add one house decoy so voting still has 2 options
         if (options.length < 2) {
             const catalog = await loadSongCatalog();
             const filtered = filterSongs(roomData?.meta?.settings, catalog);
@@ -932,16 +957,7 @@
         enableWakeLock();
         if (await ensureAudioLoaded()) {
             await triggerReplay(roomCode);
-            if (gameMode === "race") {
-                playSnippet(30, true);
-                isPlayingClip = true;
-            } else if (gameMode === "bluff") {
-                playSnippet(bluffDuration);
-                triggerPlayVisual(bluffDuration);
-            } else {
-                playSnippet(BREAKPOINTS[snippetIndex]);
-                triggerPlayVisual(BREAKPOINTS[snippetIndex]);
-            }
+            playCurrentModeClip(snippetIndex);
         }
     }
 
@@ -980,8 +996,7 @@
             Object.keys(preserved).length ? preserved : null,
         );
         if (await ensureAudioLoaded()) {
-            playSnippet(BREAKPOINTS[nextIdx]);
-            triggerPlayVisual(BREAKPOINTS[nextIdx]);
+            playCurrentModeClip(nextIdx);
         }
     }
 
@@ -998,7 +1013,6 @@
             const options = round?.bluffOptions ?? [];
 
             for (const p of players) {
-                const g = guesses[p.id];
                 const votedOptionId = votes[p.id]?.optionId ?? null;
                 const spottedReal = votedOptionId === "real";
                 const spotPoints = spottedReal ? BLUFF_SPOT_POINTS : 0;
@@ -1080,14 +1094,14 @@
                 outcome = "correct";
             } else if (g?.status === "skipped") {
                 outcome = "skipped";
-            } else if (
-                (gameMode === "classic" || gameMode === "multipleChoice") &&
-                g?.status === "locked"
-            ) {
+            } else if (isStepBasedMode && g?.status === "locked") {
                 if (isGuessCorrect(g, currentTrack)) {
                     earned = POINTS[snippetIndex];
                     outcome = "correct";
-                } else if (gameMode === "classic" && matchRule === "exact") {
+                } else if (
+                    gameMode !== "multipleChoice" &&
+                    matchRule === "exact"
+                ) {
                     if (isTitleMatch(g, currentTrack)) {
                         earned = Math.round(POINTS[snippetIndex] * 0.5);
                         outcome = "partial";
@@ -1384,11 +1398,21 @@
                             {raceRule === "first" ? "First Wins" : "Race"}
                         </span>
                     </span>
+                {:else if gameMode === "reverse"}
+                    <span class="badge reverse-badge">
+                        <Rewind size={12} />
+                        <span>Reverse Race</span>
+                    </span>
                 {:else}
                     {#if gameMode === "multipleChoice"}
                         <span class="badge choice-badge">
                             <ListChecks size={12} />
                             <span>{round.choices?.length ?? choiceCount}</span>
+                        </span>
+                    {:else if gameMode === "lowpass"}
+                        <span class="badge lowpass-badge">
+                            <Volume1 size={12} />
+                            <span>{LOWPASS_LABELS[snippetIndex]}</span>
                         </span>
                     {/if}
                     <span class="badge">{POINTS[snippetIndex]}p</span>
@@ -1396,12 +1420,26 @@
             </div>
         </div>
 
-        {#if gameMode === "classic" || gameMode === "multipleChoice"}
-            <SnippetProgress
-                breakpoints={BREAKPOINTS}
-                {snippetIndex}
-                playTrigger={round?.playTrigger ?? 0}
-            />
+        {#if isStepBasedMode}
+            {#if gameMode === "lowpass"}
+                <div class="filter-steps">
+                    {#each LOWPASS_LABELS as label, idx}
+                        <div
+                            class="filter-step"
+                            class:passed={idx < snippetIndex}
+                            class:current={idx === snippetIndex}
+                        >
+                            <span>{label}</span>
+                        </div>
+                    {/each}
+                </div>
+            {:else}
+                <SnippetProgress
+                    breakpoints={BREAKPOINTS}
+                    {snippetIndex}
+                    playTrigger={round?.playTrigger ?? 0}
+                />
+            {/if}
 
             <div class="controls">
                 <button
@@ -1420,6 +1458,11 @@
                     {#if allAnsweredCorrectly || snippetIndex >= BREAKPOINTS.length - 1}
                         <Eye size={16} />
                         <span>Reveal</span>
+                    {:else if gameMode === "lowpass"}
+                        <SkipForward size={16} />
+                        <span>
+                            Clearer ({LOWPASS_LABELS[snippetIndex + 1]})
+                        </span>
                     {:else}
                         <SkipForward size={16} />
                         <span>Next ({BREAKPOINTS[snippetIndex + 1]}s)</span>
@@ -1449,11 +1492,12 @@
                 </button>
             </div>
         {:else}
-            <!-- Speed Race mode -->
+            <!-- Speed Race & Reverse Race modes -->
             <div class="race-timer">
                 <div class="race-track">
                     <div
                         class="race-fill"
+                        class:reverse-fill={gameMode === "reverse"}
                         style={`transform: scaleX(${raceElapsed / RACE_DURATION_S})`}
                     ></div>
                 </div>
@@ -1948,6 +1992,51 @@
         color: #c084fc;
     }
 
+    .reverse-badge {
+        background: rgba(244, 114, 182, 0.15);
+        border-color: rgba(244, 114, 182, 0.35);
+        color: #f472b6;
+    }
+
+    .lowpass-badge {
+        background: rgba(45, 212, 191, 0.15);
+        border-color: rgba(45, 212, 191, 0.35);
+        color: #2dd4bf;
+    }
+
+    /* Nightclub Bathroom Filter Stepper */
+    .filter-steps {
+        display: grid;
+        grid-template-columns: repeat(6, 1fr);
+        gap: 0.3rem;
+    }
+
+    .filter-step {
+        padding: 0.38rem 0.2rem;
+        border-radius: 8px;
+        background: rgba(7, 11, 20, 0.65);
+        border: 1px solid var(--border);
+        color: var(--muted);
+        font-size: 0.66rem;
+        font-weight: 700;
+        text-align: center;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
+
+    .filter-step.passed {
+        background: rgba(45, 212, 191, 0.12);
+        border-color: rgba(45, 212, 191, 0.3);
+        color: #5eead4;
+    }
+
+    .filter-step.current {
+        background: rgba(45, 212, 191, 0.22);
+        border-color: rgba(45, 212, 191, 0.6);
+        color: #2dd4bf;
+    }
+
     .race-timer {
         display: flex;
         align-items: center;
@@ -1968,6 +2057,10 @@
         background: linear-gradient(90deg, #facc15, #38bdf8);
         transform-origin: left center;
         will-change: transform;
+    }
+
+    .race-fill.reverse-fill {
+        background: linear-gradient(90deg, #f472b6, #38bdf8);
     }
 
     .race-time {
