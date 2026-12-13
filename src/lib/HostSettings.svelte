@@ -13,6 +13,8 @@
         Music,
         Globe,
         Disc3,
+        Users,
+        User,
     } from "lucide-svelte";
     import {
         ROUND_OPTIONS,
@@ -93,6 +95,9 @@
     let matchRule = $derived(settings?.matchRule ?? "exact");
     let totalRounds = $derived(settings?.totalRounds ?? 10);
     let autoAdvance = $derived(Boolean(settings?.autoAdvance));
+    let turnBased = $derived(
+        gameMode !== "bluff" && Boolean(settings?.turnBased),
+    );
     let selectedRegions = $derived(settings?.regions ?? []);
     let selectedGenres = $derived(settings?.genres ?? []);
 
@@ -435,7 +440,7 @@
         {/if}
     </div>
 
-    <!-- 3. Rounds & Flow -->
+    <!-- 3. Rounds, Play Style & Flow -->
     <div class="settings-block">
         <span class="block-label">Rounds</span>
         <div class="segmented four-col">
@@ -449,6 +454,42 @@
                     {count}
                 </button>
             {/each}
+        </div>
+    </div>
+
+    <div class="settings-block">
+        <div class="label-row">
+            <span class="block-label">Play Style</span>
+            <span class="sub-hint">
+                {#if gameMode === "bluff"}
+                    Music Bluff requires all players
+                {:else if turnBased}
+                    1 player per song (rotates each turn)
+                {:else}
+                    Everyone guesses together
+                {/if}
+            </span>
+        </div>
+        <div class="segmented two-col">
+            <button
+                type="button"
+                class="seg-btn with-icon"
+                class:selected={!turnBased}
+                onclick={() => applyWithHaptic({ turnBased: false })}
+            >
+                <Users size={14} />
+                <span>Everyone</span>
+            </button>
+            <button
+                type="button"
+                class="seg-btn with-icon"
+                class:selected={turnBased}
+                disabled={gameMode === "bluff"}
+                onclick={() => applyWithHaptic({ turnBased: true })}
+            >
+                <User size={14} />
+                <span>Turn-Based</span>
+            </button>
         </div>
     </div>
 
@@ -798,6 +839,11 @@
         background: rgba(56, 189, 248, 0.18);
         border-color: rgba(56, 189, 248, 0.45);
         color: var(--accent);
+    }
+
+    .seg-btn:disabled {
+        opacity: 0.4;
+        cursor: not-allowed;
     }
 
     /* Song Pool Section */

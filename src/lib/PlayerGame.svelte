@@ -95,8 +95,8 @@
     let lastTrimmedQuery = "";
     let lastHapticKey = "";
 
-    // Track round number (not snippetIndex) so typed text persists across longer clips
-    let lastRoundNumber = null;
+    // Track round + turn key so typed text resets on every new song/turn
+    let lastTurnKey = "";
 
     let round = $derived(roomData?.currentRound);
     let phase = $derived(round?.phase ?? "idle");
@@ -135,6 +135,21 @@
         gameMode === "race" ||
             gameMode === "reverse" ||
             (gameMode === "multipleChoice" && choicePlayStyle === "full30"),
+    );
+    let isTurnBased = $derived(
+        gameMode !== "bluff" && Boolean(roomData?.meta?.settings?.turnBased),
+    );
+    let activePlayerId = $derived(
+        isTurnBased ? (round?.activePlayerId ?? null) : null,
+    );
+    let activePlayerName = $derived(
+        isTurnBased ? (round?.activePlayerName ?? null) : null,
+    );
+    let isMyTurn = $derived(
+        !isTurnBased || (Boolean(activePlayerId) && activePlayerId === myId),
+    );
+    let activePlayerGuess = $derived(
+        activePlayerId ? (guesses[activePlayerId] ?? null) : null,
     );
 
     let votedOption = $derived(
@@ -205,9 +220,9 @@
     }
 
     $effect(() => {
-        const currentRoundNumber = round?.roundNumber ?? 0;
-        if (currentRoundNumber !== lastRoundNumber) {
-            lastRoundNumber = currentRoundNumber;
+        const currentTurnKey = `${round?.roundNumber ?? 0}_${round?.turnIndex ?? 0}_${round?.activePlayerId ?? ""}`;
+        if (currentTurnKey !== lastTurnKey) {
+            lastTurnKey = currentTurnKey;
             clearTimeout(blurTimer);
             resetSearchState();
             selectedYear = 2000;
@@ -246,6 +261,7 @@
     // Haptic pulses on outcome changes
     $effect(() => {
         const roundNum = round?.roundNumber ?? 0;
+        const turnIdx = round?.turnIndex ?? 0;
         if (!roundNum) return;
 
         if (phase === "bluffing") {
@@ -261,7 +277,7 @@
             }
         } else if (phase === "guessing") {
             if (myGuess?.status === "correct") {
-                const key = `${roundNum}_guessing_correct`;
+                const key = `${roundNum}_${turnIdx}_guessing_correct`;
                 if (lastHapticKey !== key) {
                     lastHapticKey = key;
                     hapticSuccess();
@@ -271,24 +287,27 @@
                     myGuess?.status === "wrong_locked") &&
                 isRaceStyleMode
             ) {
-                const key = `${roundNum}_wrong_${myGuess.wrongAt ?? myGuess.submittedAt}`;
+                const key = `${roundNum}_${turnIdx}_wrong_${myGuess.wrongAt ?? myGuess.submittedAt}`;
                 if (lastHapticKey !== key) {
                     lastHapticKey = key;
                     hapticWarning();
                 }
             }
         } else if (phase === "revealing") {
+            if (isTurnBased && !isMyTurn) return;
             if (revealOutcome === "correct" || revealOutcome === "partial") {
-                const key = `${roundNum}_reveal_correct`;
+                const key = `${roundNum}_${turnIdx}_reveal_correct`;
                 if (
-                    !lastHapticKey.startsWith(`${roundNum}_reveal`) &&
+                    !lastHapticKey.startsWith(
+                        `${roundNum}_${turnIdx}_reveal`,
+                    ) &&
                     lastHapticKey !== key
                 ) {
                     lastHapticKey = key;
                     hapticSuccess();
                 }
             } else if (revealOutcome === "wrong") {
-                const key = `${roundNum}_reveal_wrong`;
+                const key = `${roundNum}_${turnIdx}_reveal_wrong`;
                 if (lastHapticKey !== key) {
                     lastHapticKey = key;
                     hapticWarning();
@@ -401,6 +420,7 @@
     }
 
     async function selectTrack(track) {
+        if (isTurnBased && !isMyTurn) return;
         clearTimeout(blurTimer);
         resetSearchState();
         isSearchFocused = false;
@@ -415,6 +435,7 @@
     }
 
     async function selectChoice(option) {
+        if (isTurnBased && !isMyTurn) return;
         showSkipConfirm = false;
         hapticSelect();
         await submitGuess(roomCode, myId, {
@@ -428,6 +449,7 @@
 
     async function lockInYearGuess(e) {
         if (e) e.preventDefault();
+        if (isTurnBased && !isMyTurn) return;
         const cleanYear = clampYear(selectedYear);
         selectedYear = cleanYear;
         showSkipConfirm = false;
@@ -445,7 +467,7 @@
     }
 
     async function handleUnlockGuess() {
-        if (isUnlocking) return;
+        if (isUnlocking || (isTurnBased && !isMyTurn)) return;
         isUnlocking = true;
         hapticSelect();
         try {
@@ -467,6 +489,7 @@
     }
 
     async function confirmSkip() {
+        if (isTurnBased && !isMyTurn) return;
         clearTimeout(blurTimer);
         showSkipConfirm = false;
         resetSearchState();
@@ -763,7 +786,7 @@
             </div>
         {/if}
     {:else if phase === "guessing"}
-        {#if myGuess?.status === "correct" && myGuess?.reveal}
+        {#if myGuess?.status === "correct" && myGuess?.reveal && isMyTurn}
             <div class="reveal" in:scale={{ duration: 200, start: 0.95 }}>
                 <div class="verdict-banner correct">
                     <div class="verdict-icon">
@@ -826,11 +849,18 @@
 
                 <h2>{myGuess.reveal.title}</h2>
                 <p class="artist">{myGuess.reveal.artist}</p>
-                <p class="sub-wait">Waiting for other players...</p>
+                <p class="sub-wait">Waiting for host to reveal...</p>
             </div>
         {:else}
             <div class="header-row">
-                <span class="round-tag">#{round.roundNumber}</span>
+                <span class="round-tag">
+                    {#if isTurnBased}
+                        R{round.roundNumber} • Turn {(round.turnIndex ?? 0) +
+                            1}/{round.turnTotal ?? players.length}
+                    {:else}
+                        #{round.roundNumber}
+                    {/if}
+                </span>
                 <div class="header-badges">
                     {#if gameMode === "race"}
                         <span class="badge race-badge">
@@ -909,279 +939,310 @@
                 {/if}
             {/if}
 
-            {#if myGuess?.status === "locked"}
-                <div
-                    class="locked-box"
-                    in:scale={{ duration: 160, start: 0.96 }}
-                >
-                    <Lock size={18} class="lock-icon" />
-                    <div class="locked-copy">
-                        <strong>
-                            {isRaceStyleMode ? "Checking..." : "Locked In"}
-                        </strong>
-                        <p>
-                            {#if gameMode === "yearGuess" && typeof myGuess.year === "number"}
-                                Release Year: {myGuess.year}
-                            {:else}
-                                {myGuess.title}{myGuess.artist
-                                    ? ` — ${myGuess.artist}`
-                                    : ""}
-                            {/if}
-                        </p>
-                    </div>
-                    {#if isStepBasedMode || gameMode === "yearGuess"}
-                        <button
-                            type="button"
-                            class="change-btn"
-                            onclick={handleUnlockGuess}
-                            disabled={isUnlocking}
-                        >
-                            <RotateCcw size={13} />
-                            <span>Change</span>
-                        </button>
-                    {/if}
+            {#if isTurnBased && !isMyTurn}
+                <div class="spectator-box" in:fade={{ duration: 150 }}>
+                    <span class="spectator-eyebrow">Turn-Based</span>
+                    <h3>
+                        {activePlayerName
+                            ? `${activePlayerName}'s Turn`
+                            : "Waiting for turn..."}
+                    </h3>
+                    <p>
+                        {#if activePlayerGuess?.status === "correct"}
+                            Got it right! (+{activePlayerGuess.pointsEarned}p)
+                        {:else if activePlayerGuess?.status === "locked"}
+                            Answer locked in — waiting for reveal...
+                        {:else if activePlayerGuess?.status === "wrong_locked"}
+                            Missed it — waiting for reveal...
+                        {:else if activePlayerGuess?.status === "skipped"}
+                            Skipped this song
+                        {:else}
+                            Listening & guessing...
+                        {/if}
+                    </p>
                 </div>
-            {:else if myGuess?.status === "skipped"}
-                <div
-                    class="locked-box muted"
-                    in:scale={{ duration: 160, start: 0.96 }}
-                >
-                    <MinusCircle size={18} />
-                    <div class="locked-copy">
-                        <strong>Skipped</strong>
-                        <p>Waiting for next round...</p>
+            {:else}
+                {#if isTurnBased && isMyTurn}
+                    <div class="your-turn-pill">
+                        <span>Your Turn!</span>
                     </div>
-                </div>
-            {:else if myGuess?.status === "wrong_locked"}
-                <div
-                    class="verdict-banner wrong"
-                    in:scale={{ duration: 160, start: 0.96 }}
-                >
-                    <div class="verdict-icon">
-                        <XCircle size={22} />
-                    </div>
-                    <div class="verdict-copy">
-                        <strong>Wrong! (0p)</strong>
-                        <span>
-                            {myGuess.title}{myGuess.artist
-                                ? ` — ${myGuess.artist}`
-                                : ""} • Waiting for reveal...
-                        </span>
-                    </div>
-                </div>
-            {:else if gameMode === "yearGuess"}
-                <form class="year-picker-box" onsubmit={lockInYearGuess}>
-                    <div class="decade-row">
-                        {#each DECADE_PRESETS as preset}
+                {/if}
+
+                {#if myGuess?.status === "locked"}
+                    <div
+                        class="locked-box"
+                        in:scale={{ duration: 160, start: 0.96 }}
+                    >
+                        <Lock size={18} class="lock-icon" />
+                        <div class="locked-copy">
+                            <strong>
+                                {isRaceStyleMode ? "Checking..." : "Locked In"}
+                            </strong>
+                            <p>
+                                {#if gameMode === "yearGuess" && typeof myGuess.year === "number"}
+                                    Release Year: {myGuess.year}
+                                {:else}
+                                    {myGuess.title}{myGuess.artist
+                                        ? ` — ${myGuess.artist}`
+                                        : ""}
+                                {/if}
+                            </p>
+                        </div>
+                        {#if isStepBasedMode || gameMode === "yearGuess"}
                             <button
                                 type="button"
-                                class="decade-chip"
-                                class:active={Math.floor(selectedYear / 10) ===
-                                    Math.floor(preset.year / 10)}
-                                onclick={() => setPresetYear(preset.year)}
+                                class="change-btn"
+                                onclick={handleUnlockGuess}
+                                disabled={isUnlocking}
                             >
-                                {preset.label}
+                                <RotateCcw size={13} />
+                                <span>Change</span>
+                            </button>
+                        {/if}
+                    </div>
+                {:else if myGuess?.status === "skipped"}
+                    <div
+                        class="locked-box muted"
+                        in:scale={{ duration: 160, start: 0.96 }}
+                    >
+                        <MinusCircle size={18} />
+                        <div class="locked-copy">
+                            <strong>Skipped</strong>
+                            <p>Waiting for next round...</p>
+                        </div>
+                    </div>
+                {:else if myGuess?.status === "wrong_locked"}
+                    <div
+                        class="verdict-banner wrong"
+                        in:scale={{ duration: 160, start: 0.96 }}
+                    >
+                        <div class="verdict-icon">
+                            <XCircle size={22} />
+                        </div>
+                        <div class="verdict-copy">
+                            <strong>Wrong! (0p)</strong>
+                            <span>
+                                {myGuess.title}{myGuess.artist
+                                    ? ` — ${myGuess.artist}`
+                                    : ""} • Waiting for reveal...
+                            </span>
+                        </div>
+                    </div>
+                {:else if gameMode === "yearGuess"}
+                    <form class="year-picker-box" onsubmit={lockInYearGuess}>
+                        <div class="decade-row">
+                            {#each DECADE_PRESETS as preset}
+                                <button
+                                    type="button"
+                                    class="decade-chip"
+                                    class:active={Math.floor(
+                                        selectedYear / 10,
+                                    ) === Math.floor(preset.year / 10)}
+                                    onclick={() => setPresetYear(preset.year)}
+                                >
+                                    {preset.label}
+                                </button>
+                            {/each}
+                        </div>
+
+                        <div class="year-stepper-row">
+                            <button
+                                type="button"
+                                class="step-btn"
+                                onclick={() => stepYear(-5)}
+                                aria-label="Minus 5 years"
+                            >
+                                -5
+                            </button>
+                            <button
+                                type="button"
+                                class="step-btn"
+                                onclick={() => stepYear(-1)}
+                                aria-label="Minus 1 year"
+                            >
+                                -1
+                            </button>
+
+                            <input
+                                type="number"
+                                class="year-input"
+                                min={MIN_YEAR}
+                                max={MAX_YEAR}
+                                inputmode="numeric"
+                                value={selectedYear}
+                                oninput={handleYearInput}
+                                onblur={handleYearBlur}
+                                aria-label="Release year"
+                            />
+
+                            <button
+                                type="button"
+                                class="step-btn"
+                                onclick={() => stepYear(1)}
+                                aria-label="Plus 1 year"
+                            >
+                                +1
+                            </button>
+                            <button
+                                type="button"
+                                class="step-btn"
+                                onclick={() => stepYear(5)}
+                                aria-label="Plus 5 years"
+                            >
+                                +5
+                            </button>
+                        </div>
+
+                        <button type="submit" class="btn primary">
+                            <Calendar size={16} />
+                            <span>Lock In {clampYear(selectedYear)}</span>
+                        </button>
+                    </form>
+
+                    <button
+                        class="btn secondary skip-btn"
+                        onclick={() => {
+                            hapticTap();
+                            showSkipConfirm = true;
+                        }}
+                    >
+                        <MinusCircle size={15} />
+                        <span>Skip</span>
+                    </button>
+                {:else if isChoiceMode}
+                    <div class="choice-list" class:compact={choices.length > 8}>
+                        {#each choices as option, idx (option.id)}
+                            <button
+                                type="button"
+                                class="choice-btn"
+                                onclick={() => selectChoice(option)}
+                            >
+                                <span class="choice-letter">
+                                    {String.fromCharCode(65 + idx)}
+                                </span>
+                                <div class="choice-copy">
+                                    <strong>{option.title}</strong>
+                                    {#if showChoiceArtists && option.artist}
+                                        <span>{option.artist}</span>
+                                    {/if}
+                                </div>
                             </button>
                         {/each}
                     </div>
 
-                    <div class="year-stepper-row">
-                        <button
-                            type="button"
-                            class="step-btn"
-                            onclick={() => stepYear(-5)}
-                            aria-label="Minus 5 years"
-                        >
-                            -5
-                        </button>
-                        <button
-                            type="button"
-                            class="step-btn"
-                            onclick={() => stepYear(-1)}
-                            aria-label="Minus 1 year"
-                        >
-                            -1
-                        </button>
-
-                        <input
-                            type="number"
-                            class="year-input"
-                            min={MIN_YEAR}
-                            max={MAX_YEAR}
-                            inputmode="numeric"
-                            value={selectedYear}
-                            oninput={handleYearInput}
-                            onblur={handleYearBlur}
-                            aria-label="Release year"
-                        />
-
-                        <button
-                            type="button"
-                            class="step-btn"
-                            onclick={() => stepYear(1)}
-                            aria-label="Plus 1 year"
-                        >
-                            +1
-                        </button>
-                        <button
-                            type="button"
-                            class="step-btn"
-                            onclick={() => stepYear(5)}
-                            aria-label="Plus 5 years"
-                        >
-                            +5
-                        </button>
-                    </div>
-
-                    <button type="submit" class="btn primary">
-                        <Calendar size={16} />
-                        <span>Lock In {clampYear(selectedYear)}</span>
+                    <button
+                        class="btn secondary skip-btn"
+                        onclick={() => {
+                            hapticTap();
+                            showSkipConfirm = true;
+                        }}
+                    >
+                        <MinusCircle size={15} />
+                        <span>Skip</span>
                     </button>
-                </form>
-
-                <button
-                    class="btn secondary skip-btn"
-                    onclick={() => {
-                        hapticTap();
-                        showSkipConfirm = true;
-                    }}
-                >
-                    <MinusCircle size={15} />
-                    <span>Skip</span>
-                </button>
-            {:else if isChoiceMode}
-                <div class="choice-list" class:compact={choices.length > 8}>
-                    {#each choices as option, idx (option.id)}
-                        <button
-                            type="button"
-                            class="choice-btn"
-                            onclick={() => selectChoice(option)}
-                        >
-                            <span class="choice-letter">
-                                {String.fromCharCode(65 + idx)}
-                            </span>
-                            <div class="choice-copy">
-                                <strong>{option.title}</strong>
-                                {#if showChoiceArtists && option.artist}
-                                    <span>{option.artist}</span>
-                                {/if}
+                {:else}
+                    {#if myGuess?.status === "wrong" && isRaceStyleMode}
+                        {#key myGuess.wrongAt ?? myGuess.submittedAt}
+                            <div class="wrong-alert">
+                                <XCircle size={20} />
+                                <div class="wrong-copy">
+                                    <strong>Wrong! Try again</strong>
+                                    {#if myGuess.title}
+                                        <span>
+                                            {myGuess.title}{myGuess.artist
+                                                ? ` — ${myGuess.artist}`
+                                                : ""}
+                                        </span>
+                                    {/if}
+                                </div>
                             </div>
-                        </button>
-                    {/each}
-                </div>
+                        {/key}
+                    {/if}
 
-                <button
-                    class="btn secondary skip-btn"
-                    onclick={() => {
-                        hapticTap();
-                        showSkipConfirm = true;
-                    }}
-                >
-                    <MinusCircle size={15} />
-                    <span>Skip</span>
-                </button>
-            {:else}
-                {#if myGuess?.status === "wrong" && isRaceStyleMode}
-                    {#key myGuess.wrongAt ?? myGuess.submittedAt}
-                        <div class="wrong-alert">
-                            <XCircle size={20} />
-                            <div class="wrong-copy">
-                                <strong>Wrong! Try again</strong>
-                                {#if myGuess.title}
-                                    <span>
-                                        {myGuess.title}{myGuess.artist
-                                            ? ` — ${myGuess.artist}`
-                                            : ""}
-                                    </span>
-                                {/if}
-                            </div>
+                    <div class="search-wrap" bind:this={searchWrapEl}>
+                        <div class="input-box">
+                            {#if isSearching}
+                                <Loader2 size={16} class="search-icon spin" />
+                            {:else}
+                                <Search size={16} class="search-icon" />
+                            {/if}
+                            <input
+                                type="text"
+                                placeholder="Song or artist..."
+                                bind:this={searchInputEl}
+                                value={searchQuery}
+                                onfocus={handleSearchFocus}
+                                onblur={handleSearchBlur}
+                                oninput={handleSearchInput}
+                                autocomplete="off"
+                            />
+                            {#if searchQuery.length > 0}
+                                <button
+                                    type="button"
+                                    class="clear-btn"
+                                    onmousedown={(e) => e.preventDefault()}
+                                    onclick={clearSearchInput}
+                                    aria-label="Clear search"
+                                >
+                                    <X size={15} />
+                                </button>
+                            {/if}
                         </div>
-                    {/key}
-                {/if}
 
-                <div class="search-wrap" bind:this={searchWrapEl}>
-                    <div class="input-box">
-                        {#if isSearching}
-                            <Loader2 size={16} class="search-icon spin" />
-                        {:else}
-                            <Search size={16} class="search-icon" />
+                        {#if isFallbackSearch}
+                            <p class="fallback-note">
+                                Search busy — showing backup song list
+                            </p>
                         {/if}
-                        <input
-                            type="text"
-                            placeholder="Song or artist..."
-                            bind:this={searchInputEl}
-                            value={searchQuery}
-                            onfocus={handleSearchFocus}
-                            onblur={handleSearchBlur}
-                            oninput={handleSearchInput}
-                            autocomplete="off"
-                        />
-                        {#if searchQuery.length > 0}
-                            <button
-                                type="button"
-                                class="clear-btn"
-                                onmousedown={(e) => e.preventDefault()}
-                                onclick={clearSearchInput}
-                                aria-label="Clear search"
-                            >
-                                <X size={15} />
-                            </button>
+
+                        {#if suggestions.length > 0}
+                            <ul class="results">
+                                {#each suggestions as track (track.trackId)}
+                                    <li>
+                                        <button
+                                            type="button"
+                                            class="result-item"
+                                            onclick={() => selectTrack(track)}
+                                        >
+                                            {#if track.albumArtFallback}
+                                                <img
+                                                    src={track.albumArtFallback}
+                                                    alt=""
+                                                    referrerpolicy="no-referrer"
+                                                />
+                                            {/if}
+                                            <div class="track-info">
+                                                <strong>{track.title}</strong>
+                                                {#if track.artist}
+                                                    <span>{track.artist}</span>
+                                                {/if}
+                                            </div>
+                                        </button>
+                                    </li>
+                                {/each}
+                            </ul>
+                        {:else if noResults && !isSearching && searchQuery.trim().length >= 4}
+                            <div class="no-results" in:fade={{ duration: 120 }}>
+                                No matching songs found — check spelling or try
+                                artist/title
+                            </div>
                         {/if}
                     </div>
 
-                    {#if isFallbackSearch}
-                        <p class="fallback-note">
-                            Search busy — showing backup song list
-                        </p>
-                    {/if}
-
-                    {#if suggestions.length > 0}
-                        <ul class="results">
-                            {#each suggestions as track (track.trackId)}
-                                <li>
-                                    <button
-                                        type="button"
-                                        class="result-item"
-                                        onclick={() => selectTrack(track)}
-                                    >
-                                        {#if track.albumArtFallback}
-                                            <img
-                                                src={track.albumArtFallback}
-                                                alt=""
-                                                referrerpolicy="no-referrer"
-                                            />
-                                        {/if}
-                                        <div class="track-info">
-                                            <strong>{track.title}</strong>
-                                            {#if track.artist}
-                                                <span>{track.artist}</span>
-                                            {/if}
-                                        </div>
-                                    </button>
-                                </li>
-                            {/each}
-                        </ul>
-                    {:else if noResults && !isSearching && searchQuery.trim().length >= 4}
-                        <div class="no-results" in:fade={{ duration: 120 }}>
-                            No matching songs found — check spelling or try
-                            artist/title
-                        </div>
-                    {/if}
-                </div>
-
-                <button
-                    class="btn secondary skip-btn"
-                    onclick={() => {
-                        hapticTap();
-                        showSkipConfirm = true;
-                    }}
-                >
-                    <MinusCircle size={15} />
-                    <span>Skip</span>
-                </button>
+                    <button
+                        class="btn secondary skip-btn"
+                        onclick={() => {
+                            hapticTap();
+                            showSkipConfirm = true;
+                        }}
+                    >
+                        <MinusCircle size={15} />
+                        <span>Skip</span>
+                    </button>
+                {/if}
             {/if}
         {/if}
-        {#if showProgress && !(myGuess?.status === "correct" && myGuess?.reveal && isChoiceMode)}
+        {#if showProgress && !(myGuess?.status === "correct" && myGuess?.reveal && isChoiceMode && isMyTurn)}
             <div
                 class="status-list"
                 class:mobile-hidden={isSearchFocused &&
@@ -1191,6 +1252,8 @@
                 {#each players as p (p.id)}
                     {@const g = guesses[p.id]}
                     {@const isMe = p.id === myId}
+                    {@const isActiveTurn =
+                        !isTurnBased || p.id === activePlayerId}
                     <div class="player-row" class:is-me={isMe}>
                         <span class="p-name">
                             <span>{p.name}</span>
@@ -1198,34 +1261,60 @@
                                 <span class="you-tag">You</span>
                             {/if}
                         </span>
-                        <span class="pill {g?.status ?? 'thinking'}">
-                            {#if g?.status === "correct"}
-                                <CheckCircle2 size={13} />
-                                <span>
-                                    {g.rank
-                                        ? `#${g.rank} `
-                                        : ""}+{g.pointsEarned}p
-                                </span>
-                            {:else if g?.status === "locked"}
-                                <Lock size={13} />
-                                <span>Locked</span>
-                            {:else if g?.status === "wrong" || g?.status === "wrong_locked"}
-                                <XCircle size={13} />
-                                <span>Wrong</span>
-                            {:else if g?.status === "skipped"}
-                                <MinusCircle size={13} />
-                                <span>Skip</span>
-                            {:else}
-                                <span>...</span>
-                            {/if}
-                        </span>
+                        {#if isActiveTurn}
+                            <span class="pill {g?.status ?? 'thinking'}">
+                                {#if g?.status === "correct"}
+                                    <CheckCircle2 size={13} />
+                                    <span>
+                                        {g.rank
+                                            ? `#${g.rank} `
+                                            : ""}+{g.pointsEarned}p
+                                    </span>
+                                {:else if g?.status === "locked"}
+                                    <Lock size={13} />
+                                    <span>Locked</span>
+                                {:else if g?.status === "wrong" || g?.status === "wrong_locked"}
+                                    <XCircle size={13} />
+                                    <span>Wrong</span>
+                                {:else if g?.status === "skipped"}
+                                    <MinusCircle size={13} />
+                                    <span>Skip</span>
+                                {:else}
+                                    <span>...</span>
+                                {/if}
+                            </span>
+                        {:else}
+                            <span class="pill thinking">
+                                <span>Waiting</span>
+                            </span>
+                        {/if}
                     </div>
                 {/each}
             </div>
         {/if}
     {:else if phase === "revealing"}
         <div class="reveal" in:fade={{ duration: 200 }}>
-            {#if gameMode === "bluff"}
+            {#if isTurnBased && !isMyTurn}
+                <div class="verdict-banner neutral">
+                    <div class="verdict-copy">
+                        <strong>{activePlayerName}'s Turn</strong>
+                        <span>
+                            {#if activePlayerGuess?.outcome === "correct"}
+                                Correct! (+{activePlayerGuess.pointsEarned ??
+                                    0}p)
+                            {:else if activePlayerGuess?.outcome === "partial"}
+                                Close! (+{activePlayerGuess.pointsEarned ?? 0}p)
+                            {:else if activePlayerGuess?.outcome === "wrong"}
+                                Missed it (0p)
+                            {:else if activePlayerGuess?.outcome === "skipped"}
+                                Skipped (0p)
+                            {:else}
+                                Out of time (0p)
+                            {/if}
+                        </span>
+                    </div>
+                </div>
+            {:else if gameMode === "bluff"}
                 {@const fooledCount = myGuess?.bluffFooledNames?.length ?? 0}
                 {@const earned = myGuess?.pointsEarned ?? 0}
                 {#if revealOutcome === "correct"}
@@ -1298,9 +1387,12 @@
                     {@const diff = myGuess.yearDiff ?? 0}
                     {@const rank = myGuess.yearRank ?? 1}
                     <div
-                        class="verdict-banner {diff === 0 || rank === 1
+                        class="verdict-banner {diff === 0 ||
+                        (rank === 1 && (myGuess.pointsEarned ?? 0) > 0)
                             ? 'correct'
-                            : 'partial'}"
+                            : (myGuess.pointsEarned ?? 0) > 0
+                              ? 'partial'
+                              : 'wrong'}"
                         in:scale={{ duration: 200, start: 0.95 }}
                     >
                         <div class="verdict-icon">
@@ -1310,6 +1402,9 @@
                             <strong>
                                 {#if diff === 0}
                                     Exact Year! {myGuess.year} (+{myGuess.pointsEarned ??
+                                        0}p)
+                                {:else if isTurnBased}
+                                    Guessed {myGuess.year} (+{myGuess.pointsEarned ??
                                         0}p)
                                 {:else if rank === 1}
                                     Closest! {myGuess.year} (+{myGuess.pointsEarned ??
@@ -1716,6 +1811,54 @@
     .round-tag {
         font-size: 0.9rem;
         font-weight: 700;
+    }
+
+    .spectator-box {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 0.35rem;
+        padding: 1.35rem 1rem;
+        border-radius: 14px;
+        background: rgba(7, 11, 20, 0.72);
+        border: 1px solid var(--border);
+        text-align: center;
+    }
+
+    .spectator-eyebrow {
+        font-size: 0.7rem;
+        font-weight: 800;
+        text-transform: uppercase;
+        letter-spacing: 0.08em;
+        color: var(--accent);
+        background: rgba(56, 189, 248, 0.14);
+        border: 1px solid rgba(56, 189, 248, 0.3);
+        padding: 0.18rem 0.6rem;
+        border-radius: 999px;
+    }
+
+    .spectator-box h3 {
+        margin: 0.15rem 0 0;
+        font-size: 1.15rem;
+    }
+
+    .spectator-box p {
+        margin: 0;
+        font-size: 0.86rem;
+        color: var(--muted);
+    }
+
+    .your-turn-pill {
+        display: flex;
+        justify-content: center;
+        padding: 0.42rem 0.85rem;
+        border-radius: 10px;
+        background: rgba(56, 189, 248, 0.16);
+        border: 1.5px solid rgba(56, 189, 248, 0.55);
+        color: var(--accent);
+        font-size: 0.86rem;
+        font-weight: 800;
+        letter-spacing: 0.02em;
     }
 
     .badge {

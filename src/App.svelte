@@ -81,6 +81,7 @@
     yearDuration: 15,
     raceRule: "ranked",
     autoAdvance: false,
+    turnBased: false,
     matchRule: "exact",
     regions: ["finnish", "international"],
     genres: ["pop", "rock", "hiphop", "electronic", "metal"],

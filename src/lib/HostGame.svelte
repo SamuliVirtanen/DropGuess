@@ -111,6 +111,7 @@
     let isLoadingTrack = $state(false);
     let loadError = $state("");
     let failedRoundNum = $state(1);
+    let failedTurnIdx = $state(0);
     let isPlayingClip = $state(false);
     let raceSecondsLeft = $state(RACE_DURATION_S);
 
@@ -156,7 +157,6 @@
     let raceRule = $derived(roomData?.meta?.settings?.raceRule ?? "ranked");
     let autoAdvance = $derived(Boolean(roomData?.meta?.settings?.autoAdvance));
     let matchRule = $derived(roomData?.meta?.settings?.matchRule ?? "exact");
-    let isLastRound = $derived((round?.roundNumber ?? 0) >= totalRounds);
     let isChoiceMode = $derived(
         gameMode === "multipleChoice" ||
             (gameMode === "reverse" && reverseInput === "choices"),
@@ -171,6 +171,15 @@
             gameMode === "reverse" ||
             (gameMode === "multipleChoice" && choicePlayStyle === "full30"),
     );
+    let isTurnBased = $derived(
+        gameMode !== "bluff" && Boolean(roomData?.meta?.settings?.turnBased),
+    );
+    let activePlayerId = $derived(
+        isTurnBased ? (round?.activePlayerId ?? null) : null,
+    );
+    let activePlayerName = $derived(
+        isTurnBased ? (round?.activePlayerName ?? null) : null,
+    );
 
     let players = $derived(
         roomData?.players
@@ -182,8 +191,36 @@
 
     let connectedPlayers = $derived(players.filter((p) => p.connected));
 
+    // Stable order by player ID so score changes don't scramble turn rotation
+    let turnOrderPlayers = $derived(
+        [...connectedPlayers].sort((a, b) => a.id.localeCompare(b.id)),
+    );
+
+    let currentTurnIndex = $derived(round?.turnIndex ?? 0);
+    let currentTurnTotal = $derived(
+        Math.max(1, round?.turnTotal ?? turnOrderPlayers.length),
+    );
+    let hasMoreTurnsInRound = $derived(
+        isTurnBased && currentTurnIndex + 1 < turnOrderPlayers.length,
+    );
+    let nextTurnPlayer = $derived(
+        hasMoreTurnsInRound ? turnOrderPlayers[currentTurnIndex + 1] : null,
+    );
+
+    let isLastRound = $derived(
+        isTurnBased
+            ? (round?.roundNumber ?? 0) >= totalRounds && !hasMoreTurnsInRound
+            : (round?.roundNumber ?? 0) >= totalRounds,
+    );
+
+    let activeRoundPlayers = $derived(
+        isTurnBased && activePlayerId
+            ? connectedPlayers.filter((p) => p.id === activePlayerId)
+            : connectedPlayers,
+    );
+
     let pendingPlayers = $derived(
-        connectedPlayers.filter((p) => {
+        activeRoundPlayers.filter((p) => {
             if (gameMode === "bluff") {
                 if (phase === "bluffing") {
                     const st = guesses[p.id]?.status;
@@ -207,12 +244,14 @@
     );
 
     let allAnsweredCorrectly = $derived(
-        connectedPlayers.length > 0 &&
-            connectedPlayers.every((p) => guesses[p.id]?.status === "correct"),
+        activeRoundPlayers.length > 0 &&
+            activeRoundPlayers.every(
+                (p) => guesses[p.id]?.status === "correct",
+            ),
     );
 
     let allActed = $derived(
-        connectedPlayers.length > 0 && pendingPlayers.length === 0,
+        activeRoundPlayers.length > 0 && pendingPlayers.length === 0,
     );
 
     function dismissIosTip() {
@@ -511,6 +550,9 @@
         const roundStart = round?.playTrigger ?? 0;
 
         for (const p of players) {
+            if (isTurnBased && activePlayerId && p.id !== activePlayerId) {
+                continue;
+            }
             const g = roundGuesses[p.id];
             const entry = stats[p.id] || {
                 correct: 0,
@@ -539,7 +581,7 @@
                     entry.exactYears = (entry.exactYears ?? 0) + 1;
                     entry.correct += 1;
                 }
-                if (g?.yearRank === 1) {
+                if (g?.yearRank === 1 && (g?.pointsEarned ?? 0) > 0) {
                     entry.closestYearWins = (entry.closestYearWins ?? 0) + 1;
                     entry.streak += 1;
                     entry.bestStreak = Math.max(entry.bestStreak, entry.streak);
@@ -804,9 +846,12 @@
         ).length;
 
         for (const [pid, g] of entries) {
+            if (isTurnBased && activePlayerId && pid !== activePlayerId) {
+                continue;
+            }
             if (g?.status !== "locked") continue;
 
-            const evalKey = `${round.roundNumber}_${pid}_${g.submittedAt}`;
+            const evalKey = `${round.roundNumber}_${currentTurnIndex}_${pid}_${g.submittedAt}`;
             if (evaluatedSubmissions.has(evalKey)) continue;
             evaluatedSubmissions.add(evalKey);
 
@@ -1069,7 +1114,7 @@
         }
     }
 
-    async function loadAndStartRound(targetRoundNum) {
+    async function loadAndStartRound(targetRoundNum, targetTurnIdx = 0) {
         enableWakeLock();
         clearAllTimers();
         isPlayingClip = false;
@@ -1077,6 +1122,7 @@
         isLoadingTrack = true;
         loadError = "";
         failedRoundNum = targetRoundNum;
+        failedTurnIdx = targetTurnIdx;
         evaluatedSubmissions.clear();
 
         try {
@@ -1157,6 +1203,15 @@
                 };
             }
 
+            if (isTurnBased && turnOrderPlayers.length > 0) {
+                const safeIdx = targetTurnIdx % turnOrderPlayers.length;
+                const turnPlayer = turnOrderPlayers[safeIdx];
+                extraRoundData.activePlayerId = turnPlayer.id;
+                extraRoundData.activePlayerName = turnPlayer.name;
+                extraRoundData.turnIndex = safeIdx;
+                extraRoundData.turnTotal = turnOrderPlayers.length;
+            }
+
             await startRound(roomCode, targetRoundNum, extraRoundData);
             playCurrentModeClip(0);
         } catch (err) {
@@ -1231,14 +1286,31 @@
 
     async function handleNextRound() {
         hapticSelect();
+        if (!round) {
+            await loadAndStartRound(1, 0);
+            return;
+        }
+
+        if (isTurnBased) {
+            if (currentTurnIndex + 1 < turnOrderPlayers.length) {
+                await loadAndStartRound(
+                    round.roundNumber,
+                    currentTurnIndex + 1,
+                );
+            } else {
+                await loadAndStartRound(round.roundNumber + 1, 0);
+            }
+            return;
+        }
+
         const nextRoundNum = (round?.roundNumber ?? 0) + 1;
-        await loadAndStartRound(nextRoundNum);
+        await loadAndStartRound(nextRoundNum, 0);
     }
 
     async function handleNewSongSameRound() {
         hapticSelect();
         const currentRoundNum = round?.roundNumber ?? 1;
-        await loadAndStartRound(currentRoundNum);
+        await loadAndStartRound(currentRoundNum, currentTurnIndex);
     }
 
     async function handleReplay() {
@@ -1264,6 +1336,9 @@
 
         const preserved = {};
         for (const [pid, g] of Object.entries(guesses)) {
+            if (isTurnBased && activePlayerId && pid !== activePlayerId) {
+                continue;
+            }
             if (g.status === "correct") {
                 preserved[pid] = g;
             } else if (
@@ -1368,80 +1443,138 @@
                 (await resolveTrackReleaseYear(currentTrack)) ??
                 new Date().getFullYear();
 
-            const validEntries = players
-                .map((p) => {
+            if (isTurnBased && activePlayerId) {
+                for (const p of players) {
+                    if (p.id !== activePlayerId) {
+                        updatedPlayers[p.id] = { score: p.score };
+                        continue;
+                    }
+
                     const g = guesses[p.id];
                     if (
                         g?.status === "locked" &&
                         typeof g?.year === "number" &&
                         Number.isFinite(g.year)
                     ) {
-                        return {
-                            playerId: p.id,
-                            guessedYear: Math.trunc(g.year),
-                            diff: Math.abs(Math.trunc(g.year) - actualYear),
+                        const guessedYear = Math.trunc(g.year);
+                        const diff = Math.abs(guessedYear - actualYear);
+                        let earned = 0;
+                        if (diff === 0) earned = 1000;
+                        else if (diff === 1) earned = 800;
+                        else if (diff === 2) earned = 650;
+                        else if (diff <= 5) earned = 450;
+                        else if (diff <= 10) earned = 250;
+
+                        const outcome =
+                            diff === 0
+                                ? "correct"
+                                : earned > 0
+                                  ? "partial"
+                                  : "wrong";
+
+                        updatedPlayers[p.id] = { score: p.score + earned };
+                        updatedGuesses[p.id] = {
+                            status: outcome,
+                            outcome,
+                            pointsEarned: earned,
+                            year: guessedYear,
+                            yearDiff: diff,
+                            yearRank: 1,
+                        };
+                    } else if (g?.status === "skipped") {
+                        updatedPlayers[p.id] = { score: p.score };
+                        updatedGuesses[p.id] = {
+                            status: "skipped",
+                            outcome: "skipped",
+                            pointsEarned: 0,
+                        };
+                    } else {
+                        updatedPlayers[p.id] = { score: p.score };
+                        updatedGuesses[p.id] = {
+                            status: "timeout",
+                            outcome: "timeout",
+                            pointsEarned: 0,
                         };
                     }
-                    return null;
-                })
-                .filter(Boolean)
-                .sort((a, b) => a.diff - b.diff);
-
-            const RANK_POINTS = [800, 625, 450, 275, 150];
-            const scoredByPlayer = {};
-            let currentRank = 1;
-
-            for (let i = 0; i < validEntries.length; i++) {
-                const entry = validEntries[i];
-                if (i > 0 && entry.diff > validEntries[i - 1].diff) {
-                    currentRank = i + 1;
                 }
-                const rankIdx = Math.min(
-                    currentRank - 1,
-                    RANK_POINTS.length - 1,
-                );
-                const basePoints = RANK_POINTS[rankIdx];
-                const exactBonus = entry.diff === 0 ? YEAR_EXACT_BONUS : 0;
-                scoredByPlayer[entry.playerId] = {
-                    rank: currentRank,
-                    diff: entry.diff,
-                    guessedYear: entry.guessedYear,
-                    earned: basePoints + exactBonus,
-                };
-            }
+            } else {
+                const validEntries = players
+                    .map((p) => {
+                        const g = guesses[p.id];
+                        if (
+                            g?.status === "locked" &&
+                            typeof g?.year === "number" &&
+                            Number.isFinite(g.year)
+                        ) {
+                            return {
+                                playerId: p.id,
+                                guessedYear: Math.trunc(g.year),
+                                diff: Math.abs(Math.trunc(g.year) - actualYear),
+                            };
+                        }
+                        return null;
+                    })
+                    .filter(Boolean)
+                    .sort((a, b) => a.diff - b.diff);
 
-            for (const p of players) {
-                const g = guesses[p.id];
-                const result = scoredByPlayer[p.id];
+                const RANK_POINTS = [800, 625, 450, 275, 150];
+                const scoredByPlayer = {};
+                let currentRank = 1;
 
-                if (result) {
-                    const outcome =
-                        result.diff === 0 || result.rank === 1
-                            ? "correct"
-                            : "partial";
-                    updatedPlayers[p.id] = { score: p.score + result.earned };
-                    updatedGuesses[p.id] = {
-                        status: outcome,
-                        outcome,
-                        pointsEarned: result.earned,
-                        year: result.guessedYear,
-                        yearDiff: result.diff,
-                        yearRank: result.rank,
+                for (let i = 0; i < validEntries.length; i++) {
+                    const entry = validEntries[i];
+                    if (i > 0 && entry.diff > validEntries[i - 1].diff) {
+                        currentRank = i + 1;
+                    }
+                    const rankIdx = Math.min(
+                        currentRank - 1,
+                        RANK_POINTS.length - 1,
+                    );
+                    const basePoints = RANK_POINTS[rankIdx];
+                    const exactBonus = entry.diff === 0 ? YEAR_EXACT_BONUS : 0;
+                    scoredByPlayer[entry.playerId] = {
+                        rank: currentRank,
+                        diff: entry.diff,
+                        guessedYear: entry.guessedYear,
+                        earned: basePoints + exactBonus,
                     };
-                } else if (g?.status === "skipped") {
-                    updatedPlayers[p.id] = { score: p.score };
-                    updatedGuesses[p.id] = {
-                        status: "skipped",
-                        outcome: "skipped",
-                        pointsEarned: 0,
-                    };
-                } else {
-                    updatedPlayers[p.id] = { score: p.score };
-                    updatedGuesses[p.id] = {
-                        status: "timeout",
-                        outcome: "timeout",
-                        pointsEarned: 0,
-                    };
+                }
+
+                for (const p of players) {
+                    const g = guesses[p.id];
+                    const result = scoredByPlayer[p.id];
+
+                    if (result) {
+                        const outcome =
+                            result.diff === 0 || result.rank === 1
+                                ? "correct"
+                                : "partial";
+                        updatedPlayers[p.id] = {
+                            score: p.score + result.earned,
+                        };
+                        updatedGuesses[p.id] = {
+                            status: outcome,
+                            outcome,
+                            pointsEarned: result.earned,
+                            year: result.guessedYear,
+                            yearDiff: result.diff,
+                            yearRank: result.rank,
+                        };
+                    } else if (g?.status === "skipped") {
+                        updatedPlayers[p.id] = { score: p.score };
+                        updatedGuesses[p.id] = {
+                            status: "skipped",
+                            outcome: "skipped",
+                            pointsEarned: 0,
+                        };
+                    } else {
+                        updatedPlayers[p.id] = { score: p.score };
+                        updatedGuesses[p.id] = {
+                            status: "timeout",
+                            outcome: "timeout",
+                            pointsEarned: 0,
+                        };
+                    }
                 }
             }
 
@@ -1467,6 +1600,11 @@
         }
 
         for (const p of players) {
+            if (isTurnBased && activePlayerId && p.id !== activePlayerId) {
+                updatedPlayers[p.id] = { score: p.score };
+                continue;
+            }
+
             const g = guesses[p.id];
             let earned = 0;
             let outcome = "timeout";
@@ -1630,7 +1768,7 @@
                 class="btn primary compact"
                 onclick={() => {
                     hapticSelect();
-                    loadAndStartRound(failedRoundNum);
+                    loadAndStartRound(failedRoundNum, failedTurnIdx);
                 }}
                 disabled={isLoadingTrack}
             >
@@ -1642,7 +1780,11 @@
 
     {#if !round}
         <div class="idle-state">
-            <h2>{totalRounds} songs ready</h2>
+            <h2>
+                {isTurnBased
+                    ? `${totalRounds} rounds (${turnOrderPlayers.length} turns/round)`
+                    : `${totalRounds} songs ready`}
+            </h2>
             <button
                 class="btn primary"
                 onclick={handleNextRound}
@@ -1800,7 +1942,9 @@
         <div class="round-header">
             <div class="round-left">
                 <span class="round-label">
-                    {round.roundNumber} / {totalRounds}
+                    {isTurnBased
+                        ? `Round ${round.roundNumber}/${totalRounds} • Turn ${currentTurnIndex + 1}/${currentTurnTotal}`
+                        : `${round.roundNumber} / ${totalRounds}`}
                 </span>
                 {#if isPlayingClip}
                     <span class="eq" aria-hidden="true">
@@ -1853,6 +1997,13 @@
                 {/if}
             </div>
         </div>
+
+        {#if isTurnBased && activePlayerName}
+            <div class="turn-banner">
+                <span>Current Turn:</span>
+                <strong>{activePlayerName}</strong>
+            </div>
+        {/if}
 
         {#if gameMode === "yearGuess"}
             <div class="controls">
@@ -2007,6 +2158,7 @@
             {#each players as p (p.id)}
                 {@const g = guesses[p.id]}
                 {@const isMe = p.id === myId}
+                {@const isActiveTurn = !isTurnBased || p.id === activePlayerId}
                 <div
                     class="player-row"
                     class:is-me={isMe}
@@ -2019,25 +2171,33 @@
                         {/if}
                         <small>{p.score}p</small>
                     </span>
-                    <span class="pill {g?.status ?? 'thinking'}">
-                        {#if g?.status === "correct"}
-                            <CheckCircle2 size={13} />
-                            <span>
-                                {g.rank ? `#${g.rank} ` : ""}+{g.pointsEarned}p
-                            </span>
-                        {:else if g?.status === "locked"}
-                            <Lock size={13} />
-                            <span>Locked</span>
-                        {:else if g?.status === "wrong" || g?.status === "wrong_locked"}
-                            <XCircle size={13} />
-                            <span>Wrong</span>
-                        {:else if g?.status === "skipped"}
-                            <MinusCircle size={13} />
-                            <span>Skip</span>
-                        {:else}
-                            <span>...</span>
-                        {/if}
-                    </span>
+                    {#if isActiveTurn}
+                        <span class="pill {g?.status ?? 'thinking'}">
+                            {#if g?.status === "correct"}
+                                <CheckCircle2 size={13} />
+                                <span>
+                                    {g.rank
+                                        ? `#${g.rank} `
+                                        : ""}+{g.pointsEarned}p
+                                </span>
+                            {:else if g?.status === "locked"}
+                                <Lock size={13} />
+                                <span>Locked</span>
+                            {:else if g?.status === "wrong" || g?.status === "wrong_locked"}
+                                <XCircle size={13} />
+                                <span>Wrong</span>
+                            {:else if g?.status === "skipped"}
+                                <MinusCircle size={13} />
+                                <span>Skip</span>
+                            {:else}
+                                <span>...</span>
+                            {/if}
+                        </span>
+                    {:else}
+                        <span class="pill thinking">
+                            <span>Waiting</span>
+                        </span>
+                    {/if}
                 </div>
             {/each}
         </div>
@@ -2214,7 +2374,16 @@
                 >
                     <Play size={18} fill="currentColor" />
                     <span>
-                        Next Song ({round.roundNumber + 1}/{totalRounds})
+                        {#if isTurnBased}
+                            {#if hasMoreTurnsInRound && nextTurnPlayer}
+                                Next Turn ({nextTurnPlayer.name} • R{round.roundNumber}/{totalRounds})
+                            {:else}
+                                Start Round {round.roundNumber +
+                                    1}/{totalRounds}
+                            {/if}
+                        {:else}
+                            Next Song ({round.roundNumber + 1}/{totalRounds})
+                        {/if}
                     </span>
                 </button>
             {/if}
@@ -2455,24 +2624,45 @@
         display: flex;
         justify-content: space-between;
         align-items: center;
+        gap: 0.5rem;
     }
 
     .round-left {
         display: flex;
         align-items: center;
         gap: 0.6rem;
+        min-width: 0;
     }
 
     .header-badges {
         display: flex;
         align-items: center;
         gap: 0.4rem;
+        flex-shrink: 0;
     }
 
     .round-label {
-        font-size: 0.92rem;
+        font-size: 0.88rem;
         font-weight: 700;
         color: var(--text);
+    }
+
+    .turn-banner {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 0.45rem;
+        padding: 0.5rem 0.85rem;
+        border-radius: 11px;
+        background: rgba(56, 189, 248, 0.14);
+        border: 1px solid rgba(56, 189, 248, 0.4);
+        color: var(--text);
+        font-size: 0.88rem;
+    }
+
+    .turn-banner strong {
+        color: var(--accent);
+        font-weight: 800;
     }
 
     .eq {
