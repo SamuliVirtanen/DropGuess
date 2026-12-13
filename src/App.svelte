@@ -76,6 +76,7 @@
     gameMode: "classic",
     choiceCount: 4,
     bluffDuration: 15,
+    yearDuration: 15,
     raceRule: "ranked",
     autoAdvance: false,
     matchRule: "exact",
@@ -153,7 +154,7 @@
     }
   });
 
-  // Keep screen awake while in a room (and retry on first tap if browser required a gesture)
+  // Keep screen awake while in a room (retry once on first gesture without firing on every scroll touch)
   $effect(() => {
     if (!roomCode) {
       disableWakeLock();
@@ -161,13 +162,17 @@
     }
 
     enableWakeLock();
-    const reassertWakeLock = () => enableWakeLock();
-    window.addEventListener("pointerdown", reassertWakeLock, { passive: true });
-    window.addEventListener("keydown", reassertWakeLock, { passive: true });
+    const onFirstGesture = () => {
+      enableWakeLock();
+      window.removeEventListener("pointerdown", onFirstGesture);
+      window.removeEventListener("keydown", onFirstGesture);
+    };
+    window.addEventListener("pointerdown", onFirstGesture, { passive: true });
+    window.addEventListener("keydown", onFirstGesture, { passive: true });
 
     return () => {
-      window.removeEventListener("pointerdown", reassertWakeLock);
-      window.removeEventListener("keydown", reassertWakeLock);
+      window.removeEventListener("pointerdown", onFirstGesture);
+      window.removeEventListener("keydown", onFirstGesture);
       disableWakeLock();
     };
   });
@@ -535,7 +540,7 @@
   {:else if gameStatus === "playing"}
     {#if role === "host"}
       <div class="host-play-stack">
-        <HostGame {roomCode} {roomData} />
+        <HostGame {roomCode} {roomData} {myId} />
         {#if isHostPlaying && roomData?.currentRound?.phase !== "revealing"}
           <PlayerGame {roomCode} {roomData} {myId} showProgress={false} />
         {/if}
@@ -553,7 +558,8 @@
       <div class="final-list">
         {#each rankedPlayers as p, i (p.id)}
           {@const badgeLabel = finalBadges[p.id]}
-          <div class="final-row rank-{i + 1}" class:is-me={p.id === myId}>
+          {@const isMe = p.id === myId}
+          <div class="final-row rank-{i + 1}" class:is-me={isMe}>
             <div class="final-left">
               <span class="final-name">
                 <span class="final-rank">
@@ -563,7 +569,10 @@
                     #{i + 1}
                   {/if}
                 </span>
-                {p.name}
+                <span class="final-player-text">{p.name}</span>
+                {#if isMe}
+                  <span class="you-tag">You</span>
+                {/if}
               </span>
               {#if badgeLabel}
                 <span class="highlight-badge">
@@ -776,7 +785,6 @@
     background: rgba(7, 11, 20, 0.7);
     color: var(--accent);
     border: 1px solid rgba(56, 189, 248, 0.4);
-    box-shadow: 0 0 24px -6px var(--accent-glow);
     border-radius: 14px;
     padding: 0.65rem 1.4rem;
     font-size: 2rem;
@@ -841,14 +849,23 @@
   }
 
   .player-chip.is-me {
-    border-color: rgba(56, 189, 248, 0.45);
-    background: rgba(56, 189, 248, 0.12);
+    border-color: rgba(56, 189, 248, 0.55);
+    background: rgba(56, 189, 248, 0.15);
   }
 
   .you-tag {
-    font-size: 0.68rem;
+    display: inline-flex;
+    align-items: center;
+    padding: 0.12rem 0.48rem;
+    border-radius: 999px;
+    background: rgba(56, 189, 248, 0.22);
+    border: 1px solid rgba(56, 189, 248, 0.45);
     color: var(--accent);
-    font-weight: 700;
+    font-size: 0.66rem;
+    font-weight: 800;
+    letter-spacing: 0.03em;
+    text-transform: uppercase;
+    flex-shrink: 0;
   }
 
   .kick-btn {
@@ -883,18 +900,19 @@
   .final-list {
     display: flex;
     flex-direction: column;
-    gap: 0.5rem;
+    gap: 0.55rem;
   }
 
   .final-row {
+    contain: layout style;
     display: flex;
     justify-content: space-between;
     align-items: center;
     gap: 0.75rem;
     background: rgba(7, 11, 20, 0.65);
     border: 1px solid var(--border);
-    padding: 0.8rem 1rem;
-    border-radius: 12px;
+    padding: 0.85rem 1rem;
+    border-radius: 13px;
     font-size: 0.95rem;
   }
 
@@ -921,7 +939,7 @@
   }
 
   .final-row.rank-1 {
-    border-color: rgba(250, 204, 21, 0.4);
+    border-color: rgba(250, 204, 21, 0.42);
     background: rgba(250, 204, 21, 0.08);
   }
 
@@ -930,14 +948,31 @@
   }
 
   .final-row.is-me {
-    border-color: rgba(56, 189, 248, 0.45);
+    background: linear-gradient(
+      90deg,
+      rgba(56, 189, 248, 0.2),
+      rgba(56, 189, 248, 0.09)
+    );
+    border: 1.5px solid rgba(56, 189, 248, 0.8);
+  }
+
+  .final-row.is-me .final-player-text {
+    color: #ffffff;
+    font-weight: 800;
   }
 
   .final-name {
     display: flex;
     align-items: center;
-    gap: 0.55rem;
+    gap: 0.5rem;
     font-weight: 600;
+    min-width: 0;
+  }
+
+  .final-player-text {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 
   .final-rank {
@@ -948,6 +983,7 @@
     color: var(--muted);
     font-size: 0.84rem;
     font-weight: 700;
+    flex-shrink: 0;
   }
 
   .final-pts {

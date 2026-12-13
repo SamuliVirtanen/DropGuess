@@ -30,23 +30,30 @@ html {
     "Segoe UI",
     Roboto,
     sans-serif;
+  touch-action: pan-y;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
 }
 
 body {
   margin: 0;
-  min-height: 100dvh;
+  min-height: 100vh;
+  min-height: 100svh;
   background-color: var(--bg);
   color: var(--text);
-  overflow-x: hidden;
+  overflow-x: clip;
+  touch-action: pan-y;
 }
 
-/* Static GPU layer for ambient background glow (avoids background-attachment: fixed repaints) */
+/* Fixed large-viewport layer so background gradients never resize/repaint when mobile URL bars slide */
 body::before {
   content: "";
   position: fixed;
-  inset: 0;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100vh;
+  height: 100lvh;
   z-index: -1;
   pointer-events: none;
   background:
@@ -60,10 +67,10 @@ body::before {
   transform: translateZ(0);
 }
 
-/* No backdrop-filter on .card so tall scrollable pages stay at full frame rate */
 .card {
   position: relative;
   overflow: hidden;
+  contain: layout style;
   background: var(--surface-solid);
   border: 1px solid var(--border);
   border-top-color: var(--border-top);
@@ -72,7 +79,7 @@ body::before {
   display: flex;
   flex-direction: column;
   gap: 1rem;
-  box-shadow: 0 18px 40px -16px rgba(0, 0, 0, 0.65);
+  box-shadow: 0 12px 28px -12px rgba(0, 0, 0, 0.6);
 }
 
 input[type="text"] {

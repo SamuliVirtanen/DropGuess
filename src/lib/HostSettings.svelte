@@ -7,6 +7,7 @@
         EyeOff,
         Rewind,
         Volume1,
+        Calendar,
         Play,
         Hand,
         Music,
@@ -21,7 +22,7 @@
     import { hapticTap } from "./haptics.js";
 
     const CHOICE_COUNTS = [4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16];
-    const BLUFF_DURATIONS = [8, 15, 30];
+    const CLIP_DURATIONS = [8, 15, 30];
 
     const GAME_MODES = [
         {
@@ -70,6 +71,13 @@
                 "Muffled through a club wall — each step clears the sound",
             icon: Volume1,
         },
+        {
+            id: "yearGuess",
+            title: "Release Year",
+            tag: "Year Guess",
+            description: "Guess when the song came out — closest scores most",
+            icon: Calendar,
+        },
     ];
 
     let { settings, matchingSongCount = 0, onApplySetting } = $props();
@@ -77,6 +85,7 @@
     let gameMode = $derived(settings?.gameMode ?? "classic");
     let choiceCount = $derived(settings?.choiceCount ?? 4);
     let bluffDuration = $derived(settings?.bluffDuration ?? 15);
+    let yearDuration = $derived(settings?.yearDuration ?? 15);
     let raceRule = $derived(settings?.raceRule ?? "ranked");
     let matchRule = $derived(settings?.matchRule ?? "exact");
     let totalRounds = $derived(settings?.totalRounds ?? 10);
@@ -188,13 +197,35 @@
                     <span class="sub-hint">+500p spot • +250p per fool</span>
                 </div>
                 <div class="segmented three-col">
-                    {#each BLUFF_DURATIONS as secs}
+                    {#each CLIP_DURATIONS as secs}
                         <button
                             type="button"
                             class="seg-btn"
                             class:selected={bluffDuration === secs}
                             onclick={() =>
                                 applyWithHaptic({ bluffDuration: secs })}
+                        >
+                            {secs}s
+                        </button>
+                    {/each}
+                </div>
+            </div>
+        {:else if gameMode === "yearGuess"}
+            <div class="sub-group">
+                <div class="label-row">
+                    <span class="block-label">Clip Length</span>
+                    <span class="sub-hint">
+                        Closest wins • Exact +200p bonus
+                    </span>
+                </div>
+                <div class="segmented three-col">
+                    {#each CLIP_DURATIONS as secs}
+                        <button
+                            type="button"
+                            class="seg-btn"
+                            class:selected={yearDuration === secs}
+                            onclick={() =>
+                                applyWithHaptic({ yearDuration: secs })}
                         >
                             {secs}s
                         </button>
@@ -488,6 +519,7 @@
     }
 
     .mode-card {
+        contain: layout style;
         width: 100%;
         display: flex;
         align-items: center;
@@ -623,7 +655,10 @@
         align-items: center;
         justify-content: center;
         gap: 0.35rem;
-        transition: all 0.14s ease;
+        transition:
+            background-color 0.14s ease,
+            border-color 0.14s ease,
+            color 0.14s ease;
     }
 
     .seg-btn.selected {
@@ -656,7 +691,10 @@
         font-size: 0.78rem;
         font-weight: 600;
         cursor: pointer;
-        transition: all 0.14s ease;
+        transition:
+            background-color 0.14s ease,
+            border-color 0.14s ease,
+            color 0.14s ease;
     }
 
     .filter-pill.selected {

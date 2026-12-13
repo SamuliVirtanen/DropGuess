@@ -12,6 +12,7 @@
         EyeOff,
         Rewind,
         Volume1,
+        Calendar,
         Vote,
         Sparkles,
         XCircle,
@@ -50,6 +51,17 @@
         "3.5 kHz",
         "Clear",
     ];
+    const MIN_YEAR = 1950;
+    const MAX_YEAR = new Date().getFullYear();
+    const DECADE_PRESETS = [
+        { label: "60s", year: 1965 },
+        { label: "70s", year: 1975 },
+        { label: "80s", year: 1985 },
+        { label: "90s", year: 1995 },
+        { label: "00s", year: 2005 },
+        { label: "10s", year: 2015 },
+        { label: "20s", year: 2022 },
+    ];
 
     function portal(node) {
         if (typeof document !== "undefined") {
@@ -74,7 +86,8 @@
     let isUnlocking = $state(false);
     let searchWrapEl = $state(null);
     let searchInputEl = $state(null);
-    let raceElapsed = $state(0);
+    let raceSecondsLeft = $state(RACE_DURATION_S);
+    let selectedYear = $state(2000);
 
     let debounceTimer;
     let blurTimer;
@@ -129,6 +142,35 @@
             : [],
     );
 
+    function clampYear(val) {
+        const num = Number(val);
+        if (!Number.isFinite(num)) return 2000;
+        return Math.min(MAX_YEAR, Math.max(MIN_YEAR, Math.trunc(num)));
+    }
+
+    function stepYear(delta) {
+        hapticTap();
+        selectedYear = clampYear(selectedYear + delta);
+    }
+
+    function setPresetYear(year) {
+        hapticTap();
+        selectedYear = clampYear(year);
+    }
+
+    function handleYearInput(e) {
+        const raw = e.target.value;
+        if (raw === "") return;
+        const parsed = parseInt(raw, 10);
+        if (Number.isFinite(parsed)) {
+            selectedYear = parsed;
+        }
+    }
+
+    function handleYearBlur() {
+        selectedYear = clampYear(selectedYear);
+    }
+
     function scrollSearchIntoView() {
         if (!searchWrapEl) return;
         searchWrapEl.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -152,6 +194,7 @@
             lastRoundNumber = currentRoundNumber;
             clearTimeout(blurTimer);
             resetSearchState();
+            selectedYear = 2000;
             showSkipConfirm = false;
             isSearchFocused = false;
             isUnlocking = false;
@@ -166,29 +209,22 @@
         }
     });
 
-    // Live 30s progress bar in Speed Race & Reverse Audio modes
+    // Update integer countdown 4x/sec while the bar animates on the GPU compositor
     $effect(() => {
         if (!isRaceStyleMode || phase !== "guessing" || !round?.playTrigger) {
-            raceElapsed = 0;
+            raceSecondsLeft = RACE_DURATION_S;
             return;
         }
 
         const startTs = round.playTrigger;
-        let rafId;
-
-        const tick = () => {
-            const elapsed = Math.min(
-                RACE_DURATION_S,
-                Math.max(0, (Date.now() - startTs) / 1000),
-            );
-            raceElapsed = elapsed;
-            if (elapsed < RACE_DURATION_S) {
-                rafId = requestAnimationFrame(tick);
-            }
+        const updateSeconds = () => {
+            const elapsed = Math.max(0, (Date.now() - startTs) / 1000);
+            raceSecondsLeft = Math.max(0, Math.ceil(RACE_DURATION_S - elapsed));
         };
 
-        tick();
-        return () => cancelAnimationFrame(rafId);
+        updateSeconds();
+        const interval = setInterval(updateSeconds, 250);
+        return () => clearInterval(interval);
     });
 
     // Haptic pulses on outcome changes
@@ -367,6 +403,18 @@
             trackId: option.trackId,
             title: option.title,
             artist: option.artist,
+        });
+    }
+
+    async function lockInYearGuess(e) {
+        if (e) e.preventDefault();
+        const cleanYear = clampYear(selectedYear);
+        selectedYear = cleanYear;
+        showSkipConfirm = false;
+        hapticSelect();
+        await submitGuess(roomCode, myId, {
+            snippetIndex,
+            year: cleanYear,
         });
     }
 
@@ -585,8 +633,14 @@
                 <h3>Players</h3>
                 {#each players as p (p.id)}
                     {@const g = guesses[p.id]}
-                    <div class="player-row" class:is-me={p.id === myId}>
-                        <span class="p-name">{p.name}</span>
+                    {@const isMe = p.id === myId}
+                    <div class="player-row" class:is-me={isMe}>
+                        <span class="p-name">
+                            <span>{p.name}</span>
+                            {#if isMe}
+                                <span class="you-tag">You</span>
+                            {/if}
+                        </span>
                         <span class="pill {g?.status ?? 'thinking'}">
                             {#if g?.status === "bluff_locked"}
                                 <Lock size={13} />
@@ -666,8 +720,14 @@
                 <h3>Votes</h3>
                 {#each players as p (p.id)}
                     {@const v = votes[p.id]}
-                    <div class="player-row" class:is-me={p.id === myId}>
-                        <span class="p-name">{p.name}</span>
+                    {@const isMe = p.id === myId}
+                    <div class="player-row" class:is-me={isMe}>
+                        <span class="p-name">
+                            <span>{p.name}</span>
+                            {#if isMe}
+                                <span class="you-tag">You</span>
+                            {/if}
+                        </span>
                         <span
                             class="pill {v?.optionId ? 'correct' : 'thinking'}"
                         >
@@ -725,6 +785,11 @@
                             <Rewind size={12} />
                             <span>Reverse Race</span>
                         </span>
+                    {:else if gameMode === "yearGuess"}
+                        <span class="badge year-badge">
+                            <Calendar size={12} />
+                            <span>Year Guess</span>
+                        </span>
                     {:else}
                         {#if gameMode === "multipleChoice"}
                             <span class="badge choice-badge">
@@ -761,21 +826,17 @@
                         {snippetIndex}
                         playTrigger={round?.playTrigger ?? 0}
                     />
-                {:else}
+                {:else if isRaceStyleMode}
                     <div class="race-timer">
                         <div class="race-track">
-                            <div
-                                class="race-fill"
-                                class:reverse-fill={gameMode === "reverse"}
-                                style={`transform: scaleX(${raceElapsed / RACE_DURATION_S})`}
-                            ></div>
+                            {#key round?.playTrigger}
+                                <div
+                                    class="race-fill"
+                                    class:reverse-fill={gameMode === "reverse"}
+                                ></div>
+                            {/key}
                         </div>
-                        <span class="race-time">
-                            {Math.max(
-                                0,
-                                Math.ceil(RACE_DURATION_S - raceElapsed),
-                            )}s
-                        </span>
+                        <span class="race-time">{raceSecondsLeft}s</span>
                     </div>
                 {/if}
             {/if}
@@ -791,12 +852,16 @@
                             {isRaceStyleMode ? "Checking..." : "Locked In"}
                         </strong>
                         <p>
-                            {myGuess.title}{myGuess.artist
-                                ? ` — ${myGuess.artist}`
-                                : ""}
+                            {#if gameMode === "yearGuess" && typeof myGuess.year === "number"}
+                                Release Year: {myGuess.year}
+                            {:else}
+                                {myGuess.title}{myGuess.artist
+                                    ? ` — ${myGuess.artist}`
+                                    : ""}
+                            {/if}
                         </p>
                     </div>
-                    {#if isStepBasedMode}
+                    {#if isStepBasedMode || gameMode === "yearGuess"}
                         <button
                             type="button"
                             class="change-btn"
@@ -816,9 +881,89 @@
                     <MinusCircle size={18} />
                     <div class="locked-copy">
                         <strong>Skipped</strong>
-                        <p>Waiting for next step...</p>
+                        <p>Waiting for next round...</p>
                     </div>
                 </div>
+            {:else if gameMode === "yearGuess"}
+                <form class="year-picker-box" onsubmit={lockInYearGuess}>
+                    <div class="decade-row">
+                        {#each DECADE_PRESETS as preset}
+                            <button
+                                type="button"
+                                class="decade-chip"
+                                class:active={Math.floor(selectedYear / 10) ===
+                                    Math.floor(preset.year / 10)}
+                                onclick={() => setPresetYear(preset.year)}
+                            >
+                                {preset.label}
+                            </button>
+                        {/each}
+                    </div>
+
+                    <div class="year-stepper-row">
+                        <button
+                            type="button"
+                            class="step-btn"
+                            onclick={() => stepYear(-5)}
+                            aria-label="Minus 5 years"
+                        >
+                            -5
+                        </button>
+                        <button
+                            type="button"
+                            class="step-btn"
+                            onclick={() => stepYear(-1)}
+                            aria-label="Minus 1 year"
+                        >
+                            -1
+                        </button>
+
+                        <input
+                            type="number"
+                            class="year-input"
+                            min={MIN_YEAR}
+                            max={MAX_YEAR}
+                            inputmode="numeric"
+                            value={selectedYear}
+                            oninput={handleYearInput}
+                            onblur={handleYearBlur}
+                            aria-label="Release year"
+                        />
+
+                        <button
+                            type="button"
+                            class="step-btn"
+                            onclick={() => stepYear(1)}
+                            aria-label="Plus 1 year"
+                        >
+                            +1
+                        </button>
+                        <button
+                            type="button"
+                            class="step-btn"
+                            onclick={() => stepYear(5)}
+                            aria-label="Plus 5 years"
+                        >
+                            +5
+                        </button>
+                    </div>
+
+                    <button type="submit" class="btn primary">
+                        <Calendar size={16} />
+                        <span>Lock In {clampYear(selectedYear)}</span>
+                    </button>
+                </form>
+
+                <button
+                    class="btn secondary skip-btn"
+                    onclick={() => {
+                        hapticTap();
+                        showSkipConfirm = true;
+                    }}
+                >
+                    <MinusCircle size={15} />
+                    <span>Skip</span>
+                </button>
             {:else if gameMode === "multipleChoice"}
                 <div class="choice-list" class:compact={choices.length > 8}>
                     {#each choices as option, idx (option.id)}
@@ -960,8 +1105,14 @@
                 <h3>Players</h3>
                 {#each players as p (p.id)}
                     {@const g = guesses[p.id]}
-                    <div class="player-row" class:is-me={p.id === myId}>
-                        <span class="p-name">{p.name}</span>
+                    {@const isMe = p.id === myId}
+                    <div class="player-row" class:is-me={isMe}>
+                        <span class="p-name">
+                            <span>{p.name}</span>
+                            {#if isMe}
+                                <span class="you-tag">You</span>
+                            {/if}
+                        </span>
                         <span class="pill {g?.status ?? 'thinking'}">
                             {#if g?.status === "correct"}
                                 <CheckCircle2 size={13} />
@@ -1054,6 +1205,60 @@
                         <div class="verdict-copy">
                             <strong>No Vote (0p)</strong>
                             <span>You didn't vote in time</span>
+                        </div>
+                    </div>
+                {/if}
+            {:else if gameMode === "yearGuess"}
+                {#if typeof myGuess?.year === "number"}
+                    {@const diff = myGuess.yearDiff ?? 0}
+                    {@const rank = myGuess.yearRank ?? 1}
+                    <div
+                        class="verdict-banner {diff === 0 || rank === 1
+                            ? 'correct'
+                            : 'partial'}"
+                        in:scale={{ duration: 200, start: 0.95 }}
+                    >
+                        <div class="verdict-icon">
+                            <Calendar size={24} />
+                        </div>
+                        <div class="verdict-copy">
+                            <strong>
+                                {#if diff === 0}
+                                    Exact Year! {myGuess.year} (+{myGuess.pointsEarned ??
+                                        0}p)
+                                {:else if rank === 1}
+                                    Closest! {myGuess.year} (+{myGuess.pointsEarned ??
+                                        0}p)
+                                {:else}
+                                    #{rank} Closest • {myGuess.year} (+{myGuess.pointsEarned ??
+                                        0}p)
+                                {/if}
+                            </strong>
+                            <span>
+                                {diff === 0
+                                    ? "Spot-on release year!"
+                                    : `${diff} ${diff === 1 ? "year" : "years"} off (${round.reveal?.releaseYear})`}
+                            </span>
+                        </div>
+                    </div>
+                {:else if revealOutcome === "skipped"}
+                    <div class="verdict-banner neutral">
+                        <div class="verdict-icon">
+                            <MinusCircle size={22} />
+                        </div>
+                        <div class="verdict-copy">
+                            <strong>Skipped (0p)</strong>
+                            <span>You skipped this song</span>
+                        </div>
+                    </div>
+                {:else}
+                    <div class="verdict-banner neutral">
+                        <div class="verdict-icon">
+                            <Clock size={22} />
+                        </div>
+                        <div class="verdict-copy">
+                            <strong>No Answer (0p)</strong>
+                            <span>Time ran out before guessing</span>
                         </div>
                     </div>
                 {/if}
@@ -1155,6 +1360,13 @@
             <h2>{round.reveal?.title}</h2>
             <p class="artist">{round.reveal?.artist}</p>
 
+            {#if round.reveal?.releaseYear}
+                <div class="year-reveal-pill">
+                    <Calendar size={14} />
+                    <span>Released {round.reveal.releaseYear}</span>
+                </div>
+            {/if}
+
             <a
                 href={`https://www.youtube.com/results?search_query=${encodeURIComponent(`${round.reveal?.artist ?? ""} ${round.reveal?.title ?? ""}`)}`}
                 target="_blank"
@@ -1172,12 +1384,14 @@
                     <div class="reveal-choices-list">
                         {#each bluffOptions as opt (opt.id)}
                             {@const isReal = opt.id === "real"}
+                            {@const isMyBluff = opt.authorId === myId}
                             {@const voters = players.filter(
                                 (pl) => votes[pl.id]?.optionId === opt.id,
                             )}
                             <div
                                 class="bluff-reveal-card"
                                 class:is-real={isReal}
+                                class:is-my-bluff={isMyBluff}
                             >
                                 <div class="bluff-card-top">
                                     <div class="choice-copy">
@@ -1192,15 +1406,22 @@
                                     >
                                         {isReal
                                             ? "REAL SONG"
-                                            : `Bluff by ${opt.authorName}`}
+                                            : isMyBluff
+                                              ? "Your Bluff"
+                                              : `Bluff by ${opt.authorName}`}
                                     </span>
                                 </div>
                                 {#if voters.length > 0}
                                     <div class="voter-row">
                                         <span class="voter-label">Votes:</span>
                                         {#each voters as v (v.id)}
-                                            <span class="voter-chip">
-                                                {v.name}
+                                            <span
+                                                class="voter-chip"
+                                                class:is-me={v.id === myId}
+                                            >
+                                                {v.id === myId
+                                                    ? `${v.name} (You)`
+                                                    : v.name}
                                             </span>
                                         {/each}
                                     </div>
@@ -1248,17 +1469,30 @@
                 <h3>Scores</h3>
                 {#each players as p, i (p.id)}
                     {@const g = guesses[p.id]}
-                    <div class="lb-row" class:is-me={p.id === myId}>
-                        <span class="lb-name">
-                            <span class="rank">
-                                {#if i === 0}
-                                    <Crown size={14} />
-                                {:else}
-                                    #{i + 1}
+                    {@const isMe = p.id === myId}
+                    <div class="lb-row rank-{i + 1}" class:is-me={isMe}>
+                        <div class="lb-left-col">
+                            <span class="lb-name">
+                                <span class="rank">
+                                    {#if i === 0}
+                                        <Crown size={14} />
+                                    {:else}
+                                        #{i + 1}
+                                    {/if}
+                                </span>
+                                <span class="lb-player-text">{p.name}</span>
+                                {#if isMe}
+                                    <span class="you-tag">You</span>
                                 {/if}
                             </span>
-                            {p.name}
-                        </span>
+                            {#if gameMode === "yearGuess" && typeof g?.year === "number"}
+                                <span class="lb-sub">
+                                    {g.year} ({g.yearDiff === 0
+                                        ? "Exact!"
+                                        : `${g.yearDiff}y off`})
+                                </span>
+                            {/if}
+                        </div>
                         <div class="lb-end">
                             {#if g?.outcome === "correct"}
                                 <span class="mini-delta correct">
@@ -1271,7 +1505,7 @@
                             {:else if g?.outcome === "wrong"}
                                 <span class="mini-delta wrong">0p</span>
                             {/if}
-                            <strong>{p.score}p</strong>
+                            <strong class="lb-pts">{p.score}p</strong>
                         </div>
                     </div>
                 {/each}
@@ -1387,6 +1621,112 @@
         color: #2dd4bf;
     }
 
+    .year-badge,
+    .year-reveal-pill {
+        background: rgba(251, 146, 60, 0.16);
+        border: 1px solid rgba(251, 146, 60, 0.38);
+        color: #fb923c;
+    }
+
+    .year-reveal-pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.35rem;
+        padding: 0.3rem 0.8rem;
+        border-radius: 999px;
+        font-size: 0.82rem;
+        font-weight: 800;
+    }
+
+    /* Year Guess Picker */
+    .year-picker-box {
+        display: flex;
+        flex-direction: column;
+        gap: 0.75rem;
+    }
+
+    .decade-row {
+        display: grid;
+        grid-template-columns: repeat(7, 1fr);
+        gap: 0.32rem;
+    }
+
+    .decade-chip {
+        min-height: 34px;
+        padding: 0.3rem 0.15rem;
+        border-radius: 9px;
+        border: 1px solid var(--border);
+        background: rgba(7, 11, 20, 0.65);
+        color: var(--muted);
+        font-size: 0.75rem;
+        font-weight: 700;
+        cursor: pointer;
+        transition:
+            background-color 0.14s ease,
+            border-color 0.14s ease,
+            color 0.14s ease;
+    }
+
+    .decade-chip.active {
+        background: rgba(251, 146, 60, 0.18);
+        border-color: rgba(251, 146, 60, 0.5);
+        color: #fb923c;
+    }
+
+    .year-stepper-row {
+        display: grid;
+        grid-template-columns: 44px 44px 1fr 44px 44px;
+        gap: 0.4rem;
+        align-items: center;
+    }
+
+    .step-btn {
+        height: 48px;
+        border-radius: 12px;
+        border: 1px solid var(--border);
+        background: var(--surface-2);
+        color: var(--text);
+        font-size: 0.85rem;
+        font-weight: 800;
+        cursor: pointer;
+        user-select: none;
+        -webkit-tap-highlight-color: transparent;
+        transition:
+            transform 0.1s ease,
+            border-color 0.14s ease;
+    }
+
+    .step-btn:active {
+        transform: scale(0.95);
+        border-color: rgba(251, 146, 60, 0.55);
+    }
+
+    .year-input {
+        width: 100%;
+        height: 52px;
+        border-radius: 14px;
+        border: 1.5px solid rgba(251, 146, 60, 0.45);
+        background: rgba(7, 11, 20, 0.85);
+        color: var(--text);
+        font-size: 1.5rem;
+        font-weight: 800;
+        font-family: inherit;
+        text-align: center;
+        letter-spacing: 0.04em;
+        outline: none;
+        -moz-appearance: textfield;
+    }
+
+    .year-input::-webkit-outer-spin-button,
+    .year-input::-webkit-inner-spin-button {
+        -webkit-appearance: none;
+        margin: 0;
+    }
+
+    .year-input:focus {
+        border-color: #fb923c;
+    }
+
     /* Nightclub Bathroom Filter Stepper */
     .filter-steps {
         display: grid;
@@ -1471,6 +1811,7 @@
     }
 
     .choice-btn {
+        contain: layout style;
         width: 100%;
         min-height: 52px;
         display: flex;
@@ -1591,6 +1932,7 @@
     }
 
     .bluff-reveal-card {
+        contain: layout style;
         display: flex;
         flex-direction: column;
         gap: 0.4rem;
@@ -1598,6 +1940,11 @@
         border-radius: 10px;
         background: rgba(7, 11, 20, 0.6);
         border: 1px solid var(--border);
+    }
+
+    .bluff-reveal-card.is-my-bluff {
+        border-color: rgba(56, 189, 248, 0.55);
+        background: rgba(56, 189, 248, 0.1);
     }
 
     .bluff-reveal-card.is-real {
@@ -1648,7 +1995,13 @@
         color: var(--text);
     }
 
+    .voter-chip.is-me {
+        background: rgba(56, 189, 248, 0.2);
+        color: var(--accent);
+    }
+
     .reveal-choice-row {
+        contain: layout style;
         display: flex;
         align-items: center;
         justify-content: space-between;
@@ -1695,11 +2048,21 @@
         overflow: hidden;
     }
 
+    @keyframes race-bar-fill {
+        from {
+            transform: scaleX(0);
+        }
+        to {
+            transform: scaleX(1);
+        }
+    }
+
     .race-fill {
         width: 100%;
         height: 100%;
         background: linear-gradient(90deg, #facc15, #38bdf8);
         transform-origin: left center;
+        animation: race-bar-fill 30s linear forwards;
         will-change: transform;
     }
 
@@ -1757,21 +2120,18 @@
         background: rgba(34, 197, 94, 0.18);
         border: 1.5px solid rgba(34, 197, 94, 0.55);
         color: #4ade80;
-        box-shadow: 0 8px 24px -8px rgba(34, 197, 94, 0.45);
     }
 
     .verdict-banner.partial {
         background: rgba(250, 204, 21, 0.16);
         border: 1.5px solid rgba(250, 204, 21, 0.5);
         color: #facc15;
-        box-shadow: 0 8px 24px -8px rgba(250, 204, 21, 0.35);
     }
 
     .verdict-banner.wrong {
         background: rgba(239, 68, 68, 0.18);
         border: 1.5px solid rgba(239, 68, 68, 0.55);
         color: #f87171;
-        box-shadow: 0 8px 24px -8px rgba(239, 68, 68, 0.45);
     }
 
     .verdict-banner.neutral {
@@ -1938,6 +2298,7 @@
     }
 
     .result-item {
+        contain: layout style;
         width: 100%;
         min-height: 56px;
         display: flex;
@@ -2105,6 +2466,21 @@
         color: var(--text);
     }
 
+    .you-tag {
+        display: inline-flex;
+        align-items: center;
+        padding: 0.12rem 0.48rem;
+        border-radius: 999px;
+        background: rgba(56, 189, 248, 0.22);
+        border: 1px solid rgba(56, 189, 248, 0.45);
+        color: var(--accent);
+        font-size: 0.66rem;
+        font-weight: 800;
+        letter-spacing: 0.03em;
+        text-transform: uppercase;
+        flex-shrink: 0;
+    }
+
     .leaderboard {
         width: 100%;
         display: flex;
@@ -2123,18 +2499,59 @@
     }
 
     .lb-row {
+        contain: layout style;
         display: flex;
         justify-content: space-between;
         align-items: center;
-        padding: 0.65rem 0.9rem;
-        border-radius: 10px;
+        padding: 0.68rem 0.9rem;
+        border-radius: 12px;
         background: rgba(7, 11, 20, 0.65);
         border: 1px solid var(--border);
         font-size: 0.9rem;
     }
 
+    .lb-row.rank-1 .rank {
+        color: #facc15;
+    }
+
+    .lb-row.rank-2 .rank {
+        color: #cbd5e1;
+    }
+
+    .lb-row.rank-3 .rank {
+        color: #fb923c;
+    }
+
     .lb-row.is-me {
-        border-color: rgba(56, 189, 248, 0.45);
+        background: linear-gradient(
+            90deg,
+            rgba(56, 189, 248, 0.18),
+            rgba(56, 189, 248, 0.08)
+        );
+        border: 1.5px solid rgba(56, 189, 248, 0.75);
+    }
+
+    .lb-row.is-me .lb-player-text {
+        color: #ffffff;
+        font-weight: 700;
+    }
+
+    .lb-row.is-me .lb-pts {
+        color: var(--accent);
+    }
+
+    .lb-left-col {
+        display: flex;
+        flex-direction: column;
+        align-items: flex-start;
+        min-width: 0;
+    }
+
+    .lb-sub {
+        font-size: 0.72rem;
+        color: var(--muted);
+        margin-top: 0.1rem;
+        padding-left: 1.7rem;
     }
 
     .lb-name {
@@ -2142,12 +2559,25 @@
         align-items: center;
         gap: 0.45rem;
         font-weight: 600;
+        min-width: 0;
+    }
+
+    .lb-player-text {
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
     }
 
     .lb-end {
         display: flex;
         align-items: center;
         gap: 0.5rem;
+        flex-shrink: 0;
+    }
+
+    .lb-pts {
+        min-width: 44px;
+        text-align: right;
     }
 
     .mini-delta {
@@ -2250,22 +2680,38 @@
     }
 
     .player-row {
+        contain: layout style;
         display: flex;
         justify-content: space-between;
         align-items: center;
+        gap: 0.5rem;
         padding: 0.6rem 0.85rem;
-        border-radius: 10px;
+        border-radius: 11px;
         background: rgba(7, 11, 20, 0.65);
         border: 1px solid var(--border);
         font-size: 0.88rem;
     }
 
     .player-row.is-me {
-        border-color: rgba(56, 189, 248, 0.45);
+        background: linear-gradient(
+            90deg,
+            rgba(56, 189, 248, 0.16),
+            rgba(56, 189, 248, 0.06)
+        );
+        border: 1.5px solid rgba(56, 189, 248, 0.68);
+    }
+
+    .player-row.is-me .p-name {
+        color: #ffffff;
+        font-weight: 700;
     }
 
     .p-name {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.45rem;
         font-weight: 600;
+        min-width: 0;
     }
 
     .pill {
@@ -2276,6 +2722,7 @@
         font-weight: 600;
         padding: 0.25rem 0.6rem;
         border-radius: 999px;
+        flex-shrink: 0;
     }
 
     .pill.thinking {

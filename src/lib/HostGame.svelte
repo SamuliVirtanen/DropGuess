@@ -21,6 +21,7 @@
         ListChecks,
         EyeOff,
         Rewind,
+        Calendar,
         Vote,
         Shuffle,
         Disc3,
@@ -57,7 +58,7 @@
     import SnippetProgress from "./SnippetProgress.svelte";
     import AlbumCover from "./AlbumCover.svelte";
 
-    let { roomCode, roomData } = $props();
+    let { roomCode, roomData, myId = "" } = $props();
 
     const BREAKPOINTS = [1, 2, 4, 8, 15, 30];
     const POINTS = [1000, 800, 600, 400, 200, 100];
@@ -74,6 +75,7 @@
     const LOWPASS_CLIP_S = 8;
     const BLUFF_SPOT_POINTS = 500;
     const BLUFF_FOOL_POINTS = 250;
+    const YEAR_EXACT_BONUS = 200;
 
     const trackKey = `dg_track_${roomCode}`;
     const statsKey = `dg_stats_${roomCode}`;
@@ -95,7 +97,6 @@
         if (typeof navigator === "undefined") return false;
         const ua = navigator.userAgent || "";
         const isClassicIos = /iPad|iPhone|iPod/.test(ua);
-        // iPadOS 13+ identifies as Macintosh in Safari, but exposes multi-touch points
         const isIpadOs =
             (navigator.platform === "MacIntel" || /Macintosh/.test(ua)) &&
             (navigator.maxTouchPoints ?? 0) > 1;
@@ -110,7 +111,7 @@
     let loadError = $state("");
     let failedRoundNum = $state(1);
     let isPlayingClip = $state(false);
-    let raceElapsed = $state(0);
+    let raceSecondsLeft = $state(RACE_DURATION_S);
 
     let clipTimer;
     let autoReplayTimer;
@@ -141,6 +142,7 @@
         Math.min(16, Math.max(4, roomData?.meta?.settings?.choiceCount ?? 4)),
     );
     let bluffDuration = $derived(roomData?.meta?.settings?.bluffDuration ?? 15);
+    let yearDuration = $derived(roomData?.meta?.settings?.yearDuration ?? 15);
     let raceRule = $derived(roomData?.meta?.settings?.raceRule ?? "ranked");
     let autoAdvance = $derived(Boolean(roomData?.meta?.settings?.autoAdvance));
     let matchRule = $derived(roomData?.meta?.settings?.matchRule ?? "exact");
@@ -201,6 +203,65 @@
         }
     }
 
+    function parseYearFromValue(val) {
+        if (typeof val === "number" && val >= 1900 && val <= 2100) {
+            return Math.trunc(val);
+        }
+        if (typeof val === "string" && val.length >= 4) {
+            const parsed = new Date(val).getUTCFullYear();
+            if (Number.isFinite(parsed) && parsed >= 1900 && parsed <= 2100) {
+                return parsed;
+            }
+            const match = val.match(/\b(19\d{2}|20\d{2})\b/);
+            if (match) return Number(match[1]);
+        }
+        return null;
+    }
+
+    async function resolveTrackReleaseYear(track) {
+        if (!track) return null;
+        const direct =
+            parseYearFromValue(track.releaseYear) ??
+            parseYearFromValue(track.releaseDate);
+        if (direct) return direct;
+
+        if (track.trackId) {
+            try {
+                const res = await fetch(
+                    `https://itunes.apple.com/lookup?id=${encodeURIComponent(track.trackId)}`,
+                );
+                if (res.ok) {
+                    const data = await res.json();
+                    const item = data?.results?.[0];
+                    const year = parseYearFromValue(item?.releaseDate);
+                    if (year) return year;
+                }
+            } catch {
+                // Fall through to search lookup
+            }
+        }
+
+        try {
+            const term = encodeURIComponent(
+                `${track.artist ?? ""} ${track.title ?? ""}`.trim(),
+            );
+            const res = await fetch(
+                `https://itunes.apple.com/search?term=${term}&media=music&entity=song&limit=5`,
+            );
+            if (res.ok) {
+                const data = await res.json();
+                for (const item of data?.results ?? []) {
+                    const year = parseYearFromValue(item?.releaseDate);
+                    if (year) return year;
+                }
+            }
+        } catch {
+            // Ignore lookup failures
+        }
+
+        return null;
+    }
+
     function playCurrentModeClip(stepIdx) {
         if (gameMode === "race") {
             playSnippet(30, true);
@@ -211,6 +272,9 @@
         } else if (gameMode === "bluff") {
             playSnippet(bluffDuration);
             triggerPlayVisual(bluffDuration);
+        } else if (gameMode === "yearGuess") {
+            playSnippet(yearDuration);
+            triggerPlayVisual(yearDuration);
         } else if (gameMode === "lowpass") {
             playSnippet(LOWPASS_CLIP_S, false, {
                 lowpassFreq: LOWPASS_FREQS[stepIdx],
@@ -321,6 +385,8 @@
                 correct: 0,
                 partial: 0,
                 fooledTotal: 0,
+                exactYears: 0,
+                closestYearWins: 0,
                 streak: 0,
                 bestStreak: 0,
                 bestSnippet: null,
@@ -332,6 +398,18 @@
                 entry.fooledTotal = (entry.fooledTotal ?? 0) + fooledCount;
                 if (g?.outcome === "correct") {
                     entry.correct += 1;
+                    entry.streak += 1;
+                    entry.bestStreak = Math.max(entry.bestStreak, entry.streak);
+                } else {
+                    entry.streak = 0;
+                }
+            } else if (gameMode === "yearGuess") {
+                if (g?.yearDiff === 0) {
+                    entry.exactYears = (entry.exactYears ?? 0) + 1;
+                    entry.correct += 1;
+                }
+                if (g?.yearRank === 1) {
+                    entry.closestYearWins = (entry.closestYearWins ?? 0) + 1;
                     entry.streak += 1;
                     entry.bestStreak = Math.max(entry.bestStreak, entry.streak);
                 } else {
@@ -382,6 +460,12 @@
         let masterBlufferId = null;
         let topFooled = 0;
 
+        let exactYearPlayerId = null;
+        let topExactYears = 0;
+
+        let closestYearPlayerId = null;
+        let topClosestWins = 0;
+
         let streakPlayerId = null;
         let topStreak = 2; // Require at least 3 in a row for streak badge
 
@@ -398,6 +482,17 @@
             if (gameMode === "bluff" && (s.fooledTotal ?? 0) > topFooled) {
                 topFooled = s.fooledTotal;
                 masterBlufferId = p.id;
+            }
+
+            if (gameMode === "yearGuess") {
+                if ((s.exactYears ?? 0) > topExactYears) {
+                    topExactYears = s.exactYears;
+                    exactYearPlayerId = p.id;
+                }
+                if ((s.closestYearWins ?? 0) > topClosestWins) {
+                    topClosestWins = s.closestYearWins;
+                    closestYearPlayerId = p.id;
+                }
             }
 
             if (
@@ -445,6 +540,22 @@
             badges[masterBlufferId] =
                 `Fooled ${topFooled} ${topFooled === 1 ? "Player" : "Players"}`;
         }
+        if (exactYearPlayerId && topExactYears > 0) {
+            badges[exactYearPlayerId] =
+                topExactYears === 1
+                    ? "Exact Year Hit"
+                    : `${topExactYears}x Exact Year`;
+        }
+        if (
+            closestYearPlayerId &&
+            topClosestWins > 0 &&
+            !badges[closestYearPlayerId]
+        ) {
+            badges[closestYearPlayerId] =
+                topClosestWins === 1
+                    ? "Closest Year"
+                    : `Closest ${topClosestWins}x`;
+        }
         if (fastestPlayerId && fastestLabel && !badges[fastestPlayerId]) {
             badges[fastestPlayerId] = fastestLabel;
         }
@@ -490,29 +601,22 @@
         return () => clearAllTimers();
     });
 
-    // Live 30s progress bar in Speed Race & Reverse Audio modes
+    // Update integer countdown 4x/sec while the bar animates on the GPU compositor
     $effect(() => {
         if (!isRaceStyleMode || phase !== "guessing" || !round?.playTrigger) {
-            raceElapsed = 0;
+            raceSecondsLeft = RACE_DURATION_S;
             return;
         }
 
         const startTs = round.playTrigger;
-        let rafId;
-
-        const tick = () => {
-            const elapsed = Math.min(
-                RACE_DURATION_S,
-                Math.max(0, (Date.now() - startTs) / 1000),
-            );
-            raceElapsed = elapsed;
-            if (elapsed < RACE_DURATION_S) {
-                rafId = requestAnimationFrame(tick);
-            }
+        const updateSeconds = () => {
+            const elapsed = Math.max(0, (Date.now() - startTs) / 1000);
+            raceSecondsLeft = Math.max(0, Math.ceil(RACE_DURATION_S - elapsed));
         };
 
-        tick();
-        return () => cancelAnimationFrame(rafId);
+        updateSeconds();
+        const interval = setInterval(updateSeconds, 250);
+        return () => clearInterval(interval);
     });
 
     // Live submission evaluation
@@ -561,7 +665,7 @@
             return;
         }
 
-        if (phase !== "guessing") return;
+        if (gameMode === "yearGuess" || phase !== "guessing") return;
 
         const entries = Object.entries(guesses);
         let correctCount = entries.filter(
@@ -637,7 +741,13 @@
 
         if (phase !== "guessing") return;
 
-        if (isStepBasedMode && allActed) {
+        if (gameMode === "yearGuess" && allActed) {
+            clearTimeout(autoReplayTimer);
+            clearTimeout(autoAdvanceTimer);
+            autoAdvanceTimer = setTimeout(() => {
+                handleReveal();
+            }, 900);
+        } else if (isStepBasedMode && allActed) {
             clearTimeout(autoReplayTimer);
             clearTimeout(autoAdvanceTimer);
             autoAdvanceTimer = setTimeout(() => {
@@ -690,7 +800,8 @@
             isPlayingClip = false;
 
             const canAutoReplay =
-                (isStepBasedMode && phase === "guessing") ||
+                ((isStepBasedMode || gameMode === "yearGuess") &&
+                    phase === "guessing") ||
                 (gameMode === "bluff" && phase === "bluffing");
 
             if (autoAdvance && canAutoReplay && !allActed) {
@@ -829,6 +940,7 @@
             }
 
             let track = null;
+            let resolvedYear = null;
 
             for (let attempt = 0; attempt < 5 && !track; attempt++) {
                 const remaining = filtered.filter(
@@ -838,7 +950,19 @@
                 const pick = pool[Math.floor(Math.random() * pool.length)];
                 usedSongs = [...usedSongs, pick.query];
 
-                track = await searchStudioSong(pick.query);
+                const candidate = await searchStudioSong(pick.query);
+                if (!candidate) continue;
+
+                if (gameMode === "yearGuess") {
+                    const year = await resolveTrackReleaseYear(candidate);
+                    if (!year && attempt < 4) {
+                        continue;
+                    }
+                    resolvedYear = year ?? new Date().getFullYear();
+                    track = { ...candidate, releaseYear: resolvedYear };
+                } else {
+                    track = candidate;
+                }
             }
 
             if (!track) {
@@ -1063,6 +1187,109 @@
                     albumArt: currentTrack.albumArt,
                     albumArtFallback: currentTrack.albumArtFallback,
                     bluffOptions: options,
+                },
+                updatedPlayers,
+                updatedGuesses,
+            );
+
+            if (await ensureAudioLoaded()) {
+                continueToLoop();
+            }
+            return;
+        }
+
+        if (gameMode === "yearGuess") {
+            const actualYear =
+                (await resolveTrackReleaseYear(currentTrack)) ??
+                new Date().getFullYear();
+
+            const validEntries = players
+                .map((p) => {
+                    const g = guesses[p.id];
+                    if (
+                        g?.status === "locked" &&
+                        typeof g?.year === "number" &&
+                        Number.isFinite(g.year)
+                    ) {
+                        return {
+                            playerId: p.id,
+                            guessedYear: Math.trunc(g.year),
+                            diff: Math.abs(Math.trunc(g.year) - actualYear),
+                        };
+                    }
+                    return null;
+                })
+                .filter(Boolean)
+                .sort((a, b) => a.diff - b.diff);
+
+            const RANK_POINTS = [800, 625, 450, 275, 150];
+            const scoredByPlayer = {};
+            let currentRank = 1;
+
+            for (let i = 0; i < validEntries.length; i++) {
+                const entry = validEntries[i];
+                if (i > 0 && entry.diff > validEntries[i - 1].diff) {
+                    currentRank = i + 1;
+                }
+                const rankIdx = Math.min(
+                    currentRank - 1,
+                    RANK_POINTS.length - 1,
+                );
+                const basePoints = RANK_POINTS[rankIdx];
+                const exactBonus = entry.diff === 0 ? YEAR_EXACT_BONUS : 0;
+                scoredByPlayer[entry.playerId] = {
+                    rank: currentRank,
+                    diff: entry.diff,
+                    guessedYear: entry.guessedYear,
+                    earned: basePoints + exactBonus,
+                };
+            }
+
+            for (const p of players) {
+                const g = guesses[p.id];
+                const result = scoredByPlayer[p.id];
+
+                if (result) {
+                    const outcome =
+                        result.diff === 0 || result.rank === 1
+                            ? "correct"
+                            : "partial";
+                    updatedPlayers[p.id] = { score: p.score + result.earned };
+                    updatedGuesses[p.id] = {
+                        status: outcome,
+                        outcome,
+                        pointsEarned: result.earned,
+                        year: result.guessedYear,
+                        yearDiff: result.diff,
+                        yearRank: result.rank,
+                    };
+                } else if (g?.status === "skipped") {
+                    updatedPlayers[p.id] = { score: p.score };
+                    updatedGuesses[p.id] = {
+                        status: "skipped",
+                        outcome: "skipped",
+                        pointsEarned: 0,
+                    };
+                } else {
+                    updatedPlayers[p.id] = { score: p.score };
+                    updatedGuesses[p.id] = {
+                        status: "timeout",
+                        outcome: "timeout",
+                        pointsEarned: 0,
+                    };
+                }
+            }
+
+            recordRoundStats(updatedGuesses);
+
+            await revealRound(
+                roomCode,
+                {
+                    title: currentTrack.title,
+                    artist: currentTrack.artist,
+                    albumArt: currentTrack.albumArt,
+                    albumArtFallback: currentTrack.albumArtFallback,
+                    releaseYear: actualYear,
                 },
                 updatedPlayers,
                 updatedGuesses,
@@ -1314,9 +1541,18 @@
                 <h3>Bluffs</h3>
                 {#each players as p (p.id)}
                     {@const g = guesses[p.id]}
-                    <div class="player-row" animate:flip={{ duration: 280 }}>
+                    {@const isMe = p.id === myId}
+                    <div
+                        class="player-row"
+                        class:is-me={isMe}
+                        animate:flip={{ duration: 280 }}
+                    >
                         <span class="name">
-                            {p.name} <small>{p.score}p</small>
+                            <span>{p.name}</span>
+                            {#if isMe}
+                                <span class="you-tag">You</span>
+                            {/if}
+                            <small>{p.score}p</small>
                         </span>
                         <span class="pill {g?.status ?? 'thinking'}">
                             {#if g?.status === "bluff_locked"}
@@ -1360,9 +1596,18 @@
                 <h3>Votes</h3>
                 {#each players as p (p.id)}
                     {@const v = votes[p.id]}
-                    <div class="player-row" animate:flip={{ duration: 280 }}>
+                    {@const isMe = p.id === myId}
+                    <div
+                        class="player-row"
+                        class:is-me={isMe}
+                        animate:flip={{ duration: 280 }}
+                    >
                         <span class="name">
-                            {p.name} <small>{p.score}p</small>
+                            <span>{p.name}</span>
+                            {#if isMe}
+                                <span class="you-tag">You</span>
+                            {/if}
+                            <small>{p.score}p</small>
                         </span>
                         <span
                             class="pill {v?.optionId ? 'correct' : 'thinking'}"
@@ -1403,6 +1648,11 @@
                         <Rewind size={12} />
                         <span>Reverse Race</span>
                     </span>
+                {:else if gameMode === "yearGuess"}
+                    <span class="badge year-badge">
+                        <Calendar size={12} />
+                        <span>Year Guess</span>
+                    </span>
                 {:else}
                     {#if gameMode === "multipleChoice"}
                         <span class="badge choice-badge">
@@ -1420,7 +1670,38 @@
             </div>
         </div>
 
-        {#if isStepBasedMode}
+        {#if gameMode === "yearGuess"}
+            <div class="controls">
+                <button
+                    class="btn secondary"
+                    onclick={handleReplay}
+                    disabled={isLoadingTrack}
+                >
+                    <RotateCcw size={16} />
+                    <span>Replay ({yearDuration}s)</span>
+                </button>
+                <button
+                    class="btn primary"
+                    onclick={requestReveal}
+                    disabled={isLoadingTrack}
+                >
+                    <Eye size={16} />
+                    <span>Reveal</span>
+                </button>
+            </div>
+
+            <button
+                class="btn secondary compact"
+                onclick={() => {
+                    hapticTap();
+                    pendingAction = "newSong";
+                }}
+                disabled={isLoadingTrack}
+            >
+                <Shuffle size={15} />
+                <span>New Song</span>
+            </button>
+        {:else if isStepBasedMode}
             {#if gameMode === "lowpass"}
                 <div class="filter-steps">
                     {#each LOWPASS_LABELS as label, idx}
@@ -1495,15 +1776,14 @@
             <!-- Speed Race & Reverse Race modes -->
             <div class="race-timer">
                 <div class="race-track">
-                    <div
-                        class="race-fill"
-                        class:reverse-fill={gameMode === "reverse"}
-                        style={`transform: scaleX(${raceElapsed / RACE_DURATION_S})`}
-                    ></div>
+                    {#key round?.playTrigger}
+                        <div
+                            class="race-fill"
+                            class:reverse-fill={gameMode === "reverse"}
+                        ></div>
+                    {/key}
                 </div>
-                <span class="race-time">
-                    {Math.max(0, Math.ceil(RACE_DURATION_S - raceElapsed))}s
-                </span>
+                <span class="race-time">{raceSecondsLeft}s</span>
             </div>
 
             <div class="controls">
@@ -1542,8 +1822,19 @@
             <h3>Players</h3>
             {#each players as p (p.id)}
                 {@const g = guesses[p.id]}
-                <div class="player-row" animate:flip={{ duration: 280 }}>
-                    <span class="name">{p.name} <small>{p.score}p</small></span>
+                {@const isMe = p.id === myId}
+                <div
+                    class="player-row"
+                    class:is-me={isMe}
+                    animate:flip={{ duration: 280 }}
+                >
+                    <span class="name">
+                        <span>{p.name}</span>
+                        {#if isMe}
+                            <span class="you-tag">You</span>
+                        {/if}
+                        <small>{p.score}p</small>
+                    </span>
                     <span class="pill {g?.status ?? 'thinking'}">
                         {#if g?.status === "correct"}
                             <CheckCircle2 size={13} />
@@ -1585,6 +1876,13 @@
             <h2>{round.reveal?.title}</h2>
             <p class="artist">{round.reveal?.artist}</p>
 
+            {#if round.reveal?.releaseYear}
+                <div class="year-reveal-pill">
+                    <Calendar size={14} />
+                    <span>Released {round.reveal.releaseYear}</span>
+                </div>
+            {/if}
+
             <a
                 href={`https://www.youtube.com/results?search_query=${encodeURIComponent(`${round.reveal?.artist ?? ""} ${round.reveal?.title ?? ""}`)}`}
                 target="_blank"
@@ -1602,12 +1900,14 @@
                 <div class="status-list">
                     <h3>Bluff Breakdown</h3>
                     {#each bluffList as opt (opt.id)}
+                        {@const isMyBluff = opt.authorId === myId}
                         {@const voters = players.filter(
                             (pl) => votes[pl.id]?.optionId === opt.id,
                         )}
                         <div
                             class="bluff-reveal-card"
                             class:is-real={opt.id === "real"}
+                            class:is-my-bluff={isMyBluff}
                         >
                             <div class="bluff-card-top">
                                 <div class="bluff-track-col">
@@ -1622,14 +1922,23 @@
                                 >
                                     {opt.id === "real"
                                         ? "REAL SONG"
-                                        : `Bluff by ${opt.authorName}`}
+                                        : isMyBluff
+                                          ? "Your Bluff"
+                                          : `Bluff by ${opt.authorName}`}
                                 </span>
                             </div>
                             {#if voters.length > 0}
                                 <div class="voter-row">
                                     <span class="voter-label">Votes:</span>
                                     {#each voters as v (v.id)}
-                                        <span class="voter-chip">{v.name}</span>
+                                        <span
+                                            class="voter-chip"
+                                            class:is-me={v.id === myId}
+                                        >
+                                            {v.id === myId
+                                                ? `${v.name} (You)`
+                                                : v.name}
+                                        </span>
                                     {/each}
                                 </div>
                             {/if}
@@ -1642,8 +1951,10 @@
                 <h3>Scores</h3>
                 {#each players as p, i (p.id)}
                     {@const g = guesses[p.id]}
+                    {@const isMe = p.id === myId}
                     <div
                         class="player-row rank-{i + 1}"
+                        class:is-me={isMe}
                         animate:flip={{ duration: 300 }}
                     >
                         <div class="player-info-col">
@@ -1655,9 +1966,18 @@
                                         #{i + 1}
                                     {/if}
                                 </span>
-                                {p.name}
+                                <span class="player-name-text">{p.name}</span>
+                                {#if isMe}
+                                    <span class="you-tag">You</span>
+                                {/if}
                             </span>
-                            {#if gameMode === "bluff" && g?.bluffFooledNames?.length > 0}
+                            {#if gameMode === "yearGuess" && typeof g?.year === "number"}
+                                <span class="guessed-sub">
+                                    Guessed {g.year} ({g.yearDiff === 0
+                                        ? "Exact!"
+                                        : `${g.yearDiff} ${g.yearDiff === 1 ? "yr" : "yrs"} off`})
+                                </span>
+                            {:else if gameMode === "bluff" && g?.bluffFooledNames?.length > 0}
                                 <span class="guessed-sub">
                                     Fooled: {g.bluffFooledNames.join(", ")}
                                 </span>
@@ -1775,8 +2095,8 @@
         inset: -20px;
         background-size: cover;
         background-position: center;
-        filter: blur(32px) saturate(1.3);
-        opacity: 0.22;
+        filter: blur(28px) saturate(1.25);
+        opacity: 0.2;
         pointer-events: none;
         z-index: 0;
         transform: translateZ(0);
@@ -2004,6 +2324,23 @@
         color: #2dd4bf;
     }
 
+    .year-badge,
+    .year-reveal-pill {
+        background: rgba(251, 146, 60, 0.16);
+        border: 1px solid rgba(251, 146, 60, 0.38);
+        color: #fb923c;
+    }
+
+    .year-reveal-pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.4rem;
+        padding: 0.34rem 0.85rem;
+        border-radius: 999px;
+        font-size: 0.86rem;
+        font-weight: 800;
+    }
+
     /* Nightclub Bathroom Filter Stepper */
     .filter-steps {
         display: grid;
@@ -2051,11 +2388,21 @@
         overflow: hidden;
     }
 
+    @keyframes race-bar-fill {
+        from {
+            transform: scaleX(0);
+        }
+        to {
+            transform: scaleX(1);
+        }
+    }
+
     .race-fill {
         width: 100%;
         height: 100%;
         background: linear-gradient(90deg, #facc15, #38bdf8);
         transform-origin: left center;
+        animation: race-bar-fill 30s linear forwards;
         will-change: transform;
     }
 
@@ -2115,6 +2462,7 @@
     }
 
     .bluff-reveal-card {
+        contain: layout style;
         display: flex;
         flex-direction: column;
         gap: 0.45rem;
@@ -2122,6 +2470,11 @@
         border-radius: 12px;
         background: rgba(7, 11, 20, 0.65);
         border: 1px solid var(--border);
+    }
+
+    .bluff-reveal-card.is-my-bluff {
+        border-color: rgba(56, 189, 248, 0.55);
+        background: rgba(56, 189, 248, 0.1);
     }
 
     .bluff-reveal-card.is-real {
@@ -2188,7 +2541,28 @@
         color: var(--text);
     }
 
+    .voter-chip.is-me {
+        background: rgba(56, 189, 248, 0.2);
+        color: var(--accent);
+    }
+
+    .you-tag {
+        display: inline-flex;
+        align-items: center;
+        padding: 0.12rem 0.48rem;
+        border-radius: 999px;
+        background: rgba(56, 189, 248, 0.22);
+        border: 1px solid rgba(56, 189, 248, 0.45);
+        color: var(--accent);
+        font-size: 0.66rem;
+        font-weight: 800;
+        letter-spacing: 0.03em;
+        text-transform: uppercase;
+        flex-shrink: 0;
+    }
+
     .player-row {
+        contain: layout style;
         display: flex;
         justify-content: space-between;
         align-items: center;
@@ -2240,11 +2614,32 @@
         color: #fb923c;
     }
 
+    .player-row.is-me {
+        background: linear-gradient(
+            90deg,
+            rgba(56, 189, 248, 0.18),
+            rgba(56, 189, 248, 0.08)
+        );
+        border: 1.5px solid rgba(56, 189, 248, 0.75);
+    }
+
+    .player-row.is-me .player-name-text {
+        color: #ffffff;
+        font-weight: 700;
+    }
+
     .name {
         display: flex;
         align-items: center;
-        gap: 0.5rem;
+        gap: 0.45rem;
         font-weight: 600;
+        min-width: 0;
+    }
+
+    .player-name-text {
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
     }
 
     .name small {

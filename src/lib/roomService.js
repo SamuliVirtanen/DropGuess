@@ -67,6 +67,7 @@ export async function createRoom(hostId, initialSettings = {}) {
                 gameMode: 'classic',
                 choiceCount: 4,
                 bluffDuration: 15,
+                yearDuration: 15,
                 raceRule: 'ranked',
                 autoAdvance: false,
                 matchRule: 'exact', // 'exact' | 'song' | 'artist'
@@ -253,6 +254,7 @@ export async function submitGuess(roomCode, playerId, guessData) {
         trackId: guessData.trackId ?? null,
         title: guessData.title ?? null,
         artist: guessData.artist ?? null,
+        year: typeof guessData.year === 'number' ? guessData.year : null,
         submittedAt: Date.now()
     });
 }
