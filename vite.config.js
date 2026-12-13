@@ -1,17 +1,48 @@
-import { defineConfig } from 'vite';
-import { svelte } from '@sveltejs/vite-plugin-svelte';
-import { VitePWA } from 'vite-plugin-pwa';
+import { defineConfig } from "vite";
+import { svelte } from "@sveltejs/vite-plugin-svelte";
+import { VitePWA } from "vite-plugin-pwa";
 
 export default defineConfig({
-  base: './',
   plugins: [
     svelte(),
     VitePWA({
-      registerType: 'autoUpdate',
-      manifest: false,
-      workbox: {
-        globPatterns: ['**/*.{js,css,html,svg,png,json,webmanifest}']
-      }
-    })
-  ]
+      registerType: "autoUpdate",
+      includeAssets: [
+        "icon-192.png",
+        "icon-512.png",
+        "icon-maskable-512.png",
+        "apple-touch-icon.png",
+      ],
+      manifest: {
+        name: "DropGuess",
+        short_name: "DropGuess",
+        description: "Multiplayer music guessing party game",
+        start_url: "/",
+        scope: "/",
+        display: "standalone",
+        background_color: "#070b14",
+        theme_color: "#070b14",
+        icons: [
+          {
+            src: "/icon-192.png",
+            sizes: "192x192",
+            type: "image/png",
+            purpose: "any",
+          },
+          {
+            src: "/icon-512.png",
+            sizes: "512x512",
+            type: "image/png",
+            purpose: "any",
+          },
+          {
+            src: "/icon-maskable-512.png",
+            sizes: "512x512",
+            type: "image/png",
+            purpose: "maskable",
+          },
+        ],
+      },
+    }),
+  ],
 });

@@ -129,6 +129,9 @@
 
     const savedVol = parseFloat(localStorage.getItem("dg_volume"));
     let volume = $state(Number.isFinite(savedVol) ? savedVol : 0.8);
+    let lastNonZeroVolume = $state(
+        Number.isFinite(savedVol) && savedVol > 0 ? savedVol : 0.8,
+    );
 
     const evaluatedSubmissions = new Set();
 
@@ -355,11 +358,6 @@
         return arr;
     }
 
-    /**
-     * Builds a single shared list of Multiple Choice options from the local song catalog
-     * (zero extra API calls), matching the target track's language/region and genre.
-     * Saved onto `currentRound.choices` in Firebase so all players receive the exact same decoys.
-     */
     function buildMultipleChoiceOptions(
         track,
         pickedEntry,
@@ -375,14 +373,12 @@
         const targetRegion = pickedEntry?.region ?? null;
         const targetGenre = pickedEntry?.genre ?? null;
 
-        // Tier 1: Exact same language/region AND same genre
         const exactMatchPool = filteredPool.filter(
             (s) =>
                 (!targetRegion || s.region === targetRegion) &&
                 (!targetGenre || s.genre === targetGenre),
         );
 
-        // Tier 2: Same language/region OR same genre within active room filters
         const partialMatchPool = filteredPool.filter(
             (s) =>
                 (targetRegion && s.region === targetRegion) ||
@@ -455,7 +451,6 @@
             ]);
         }
 
-        // Uniform single-line fallback so the correct option never stands out visually
         return shuffleArray([
             {
                 id: "correct",
@@ -582,7 +577,7 @@
         let topClosestWins = 0;
 
         let streakPlayerId = null;
-        let topStreak = 2; // Require at least 3 in a row for streak badge
+        let topStreak = 2;
 
         let sharpPlayerId = null;
         let topCorrect = 1;
@@ -935,6 +930,21 @@
 
     function handleVolumeChange(e) {
         volume = parseFloat(e.target.value);
+        if (volume > 0) {
+            lastNonZeroVolume = volume;
+        }
+        localStorage.setItem("dg_volume", String(volume));
+        setVolume(volume);
+    }
+
+    function toggleMute() {
+        hapticTap();
+        if (volume > 0) {
+            lastNonZeroVolume = volume;
+            volume = 0;
+        } else {
+            volume = lastNonZeroVolume > 0 ? lastNonZeroVolume : 0.8;
+        }
         localStorage.setItem("dg_volume", String(volume));
         setVolume(volume);
     }
@@ -1542,13 +1552,22 @@
     {/if}
 
     <div class="volume-bar">
-        <span class="vol-icon">
+        <button
+            type="button"
+            class="mute-btn"
+            class:is-muted={volume === 0}
+            onclick={toggleMute}
+            aria-label={volume === 0 ? "Unmute audio" : "Mute audio"}
+            title={volume === 0 ? "Unmute" : "Mute"}
+        >
             {#if volume === 0}
                 <VolumeX size={16} />
+            {:else if volume < 0.5}
+                <Volume1 size={16} />
             {:else}
                 <Volume2 size={16} />
             {/if}
-        </span>
+        </button>
         <input
             type="range"
             min="0"
@@ -1558,7 +1577,9 @@
             oninput={handleVolumeChange}
             aria-label="Volume"
         />
-        <span class="vol-pct">{Math.round(volume * 100)}%</span>
+        <span class="vol-pct" class:is-muted={volume === 0}>
+            {volume === 0 ? "Muted" : `${Math.round(volume * 100)}%`}
+        </span>
     </div>
 
     {#if showIosAudioTip}
@@ -2274,18 +2295,49 @@
     .volume-bar {
         display: flex;
         align-items: center;
-        gap: 0.75rem;
+        gap: 0.65rem;
         background: rgba(7, 11, 20, 0.65);
         border: 1px solid var(--border);
-        padding: 0.55rem 0.9rem;
+        padding: 0.45rem 0.85rem 0.45rem 0.5rem;
         border-radius: 12px;
         font-size: 0.82rem;
         color: var(--muted);
     }
 
-    .vol-icon {
-        display: flex;
-        color: var(--muted);
+    .mute-btn {
+        width: 34px;
+        height: 34px;
+        border-radius: 9px;
+        border: 1px solid var(--border);
+        background: var(--surface-2);
+        color: var(--text);
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        cursor: pointer;
+        flex-shrink: 0;
+        user-select: none;
+        -webkit-tap-highlight-color: transparent;
+        transition:
+            transform 0.1s ease,
+            background-color 0.15s ease,
+            border-color 0.15s ease,
+            color 0.15s ease;
+    }
+
+    .mute-btn:hover {
+        border-color: rgba(56, 189, 248, 0.45);
+        color: var(--accent);
+    }
+
+    .mute-btn:active {
+        transform: scale(0.94);
+    }
+
+    .mute-btn.is-muted {
+        background: rgba(239, 68, 68, 0.16);
+        border-color: rgba(239, 68, 68, 0.42);
+        color: #f87171;
     }
 
     .volume-bar input[type="range"] {
@@ -2293,10 +2345,16 @@
     }
 
     .vol-pct {
-        min-width: 36px;
+        min-width: 42px;
         text-align: right;
         font-weight: 600;
         color: var(--text);
+        font-variant-numeric: tabular-nums;
+    }
+
+    .vol-pct.is-muted {
+        color: #f87171;
+        font-size: 0.76rem;
     }
 
     .ios-tip {
