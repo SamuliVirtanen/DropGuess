@@ -66,6 +66,7 @@ export async function createRoom(hostId, initialSettings = {}) {
                 totalRounds: 10,
                 gameMode: 'classic',
                 choiceCount: 4,
+                bluffDuration: 15,
                 raceRule: 'ranked',
                 autoAdvance: false,
                 matchRule: 'exact', // 'exact' | 'song' | 'artist'
@@ -77,7 +78,8 @@ export async function createRoom(hostId, initialSettings = {}) {
         },
         players: {},
         currentRound: null,
-        guesses: {}
+        guesses: {},
+        votes: {}
     });
 
     return roomCode;
@@ -142,7 +144,8 @@ export async function kickPlayer(roomCode, playerId) {
     if (!roomCode || !playerId) return;
     await update(ref(db, `rooms/${roomCode}`), {
         [`players/${playerId}`]: null,
-        [`guesses/${playerId}`]: null
+        [`guesses/${playerId}`]: null,
+        [`votes/${playerId}`]: null
     });
 }
 
@@ -170,7 +173,8 @@ export async function resetToLobby(roomCode, playersMap = {}) {
         'meta/status': 'lobby',
         'meta/highlights': null,
         currentRound: null,
-        guesses: null
+        guesses: null,
+        votes: null
     };
 
     for (const playerId of Object.keys(playersMap)) {
@@ -182,16 +186,26 @@ export async function resetToLobby(roomCode, playersMap = {}) {
 }
 
 export async function startRound(roomCode, roundNumber, extraRoundData = {}) {
+    const initialPhase = extraRoundData.phase ?? 'guessing';
     await update(ref(db, `rooms/${roomCode}`), {
         guesses: null,
+        votes: null,
         currentRound: {
             roundNumber,
             snippetIndex: 0,
-            phase: 'guessing',
+            phase: initialPhase,
             playTrigger: Date.now(),
             reveal: null,
             ...extraRoundData
         }
+    });
+}
+
+export async function startBluffVoting(roomCode, bluffOptions) {
+    await update(ref(db, `rooms/${roomCode}`), {
+        'currentRound/phase': 'voting',
+        'currentRound/bluffOptions': bluffOptions,
+        votes: null
     });
 }
 
@@ -234,7 +248,7 @@ export async function submitGuess(roomCode, playerId, guessData) {
     const guessRef = ref(db, `rooms/${roomCode}/guesses/${playerId}`);
     await set(guessRef, {
         status: 'locked',
-        snippetIndex: guessData.snippetIndex,
+        snippetIndex: guessData.snippetIndex ?? 0,
         choiceId: guessData.choiceId ?? null,
         trackId: guessData.trackId ?? null,
         title: guessData.title ?? null,
@@ -248,7 +262,19 @@ export async function clearGuess(roomCode, playerId) {
     await remove(ref(db, `rooms/${roomCode}/guesses/${playerId}`));
 }
 
-export async function submitSkip(roomCode, playerId, snippetIndex) {
+export async function submitVote(roomCode, playerId, optionId) {
+    await set(ref(db, `rooms/${roomCode}/votes/${playerId}`), {
+        optionId,
+        submittedAt: Date.now()
+    });
+}
+
+export async function clearVote(roomCode, playerId) {
+    if (!roomCode || !playerId) return;
+    await remove(ref(db, `rooms/${roomCode}/votes/${playerId}`));
+}
+
+export async function submitSkip(roomCode, playerId, snippetIndex = 0) {
     await set(ref(db, `rooms/${roomCode}/guesses/${playerId}`), {
         status: 'skipped',
         snippetIndex,

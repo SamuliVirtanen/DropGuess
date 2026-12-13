@@ -18,6 +18,8 @@
         MinusCircle,
         Zap,
         ListChecks,
+        EyeOff,
+        Vote,
         Shuffle,
         Disc3,
     } from "lucide-svelte";
@@ -31,6 +33,7 @@
     } from "./audioPlayer.js";
     import {
         startRound,
+        startBluffVoting,
         advanceSnippet,
         revealRound,
         triggerReplay,
@@ -57,6 +60,8 @@
     const BREAKPOINTS = [1, 2, 4, 8, 15, 30];
     const POINTS = [1000, 800, 600, 400, 200, 100];
     const RACE_DURATION_S = 30;
+    const BLUFF_SPOT_POINTS = 500;
+    const BLUFF_FOOL_POINTS = 250;
 
     const trackKey = `dg_track_${roomCode}`;
     const statsKey = `dg_stats_${roomCode}`;
@@ -100,7 +105,7 @@
     let autoAdvanceTimer;
     let autoNextSongTimer;
     let usedSongs = $state([]);
-    let pendingAction = $state(null); // 'next' | 'reveal' | 'newSong' | null
+    let pendingAction = $state(null); // 'next' | 'startVoting' | 'reveal' | 'newSong' | null
 
     let showIosAudioTip = $state(
         typeof localStorage !== "undefined" &&
@@ -117,11 +122,13 @@
     let snippetIndex = $derived(round?.snippetIndex ?? 0);
     let phase = $derived(round?.phase ?? "idle");
     let guesses = $derived(roomData?.guesses ?? {});
+    let votes = $derived(roomData?.votes ?? {});
     let totalRounds = $derived(roomData?.meta?.settings?.totalRounds ?? 10);
     let gameMode = $derived(roomData?.meta?.settings?.gameMode ?? "classic");
     let choiceCount = $derived(
         Math.min(16, Math.max(4, roomData?.meta?.settings?.choiceCount ?? 4)),
     );
+    let bluffDuration = $derived(roomData?.meta?.settings?.bluffDuration ?? 15);
     let raceRule = $derived(roomData?.meta?.settings?.raceRule ?? "ranked");
     let autoAdvance = $derived(Boolean(roomData?.meta?.settings?.autoAdvance));
     let matchRule = $derived(roomData?.meta?.settings?.matchRule ?? "exact");
@@ -139,6 +146,16 @@
 
     let pendingPlayers = $derived(
         connectedPlayers.filter((p) => {
+            if (gameMode === "bluff") {
+                if (phase === "bluffing") {
+                    const st = guesses[p.id]?.status;
+                    return st !== "bluff_locked" && st !== "skipped";
+                }
+                if (phase === "voting") {
+                    return !votes[p.id]?.optionId;
+                }
+                return false;
+            }
             const st = guesses[p.id]?.status;
             if (gameMode === "race")
                 return st !== "correct" && st !== "skipped";
@@ -263,13 +280,24 @@
             const entry = stats[p.id] || {
                 correct: 0,
                 partial: 0,
+                fooledTotal: 0,
                 streak: 0,
                 bestStreak: 0,
                 bestSnippet: null,
                 fastestRaceMs: null,
             };
 
-            if (g?.outcome === "correct") {
+            if (gameMode === "bluff") {
+                const fooledCount = g?.bluffFooledNames?.length ?? 0;
+                entry.fooledTotal = (entry.fooledTotal ?? 0) + fooledCount;
+                if (g?.outcome === "correct") {
+                    entry.correct += 1;
+                    entry.streak += 1;
+                    entry.bestStreak = Math.max(entry.bestStreak, entry.streak);
+                } else {
+                    entry.streak = 0;
+                }
+            } else if (g?.outcome === "correct") {
                 entry.correct += 1;
                 entry.streak += 1;
                 entry.bestStreak = Math.max(entry.bestStreak, entry.streak);
@@ -314,6 +342,9 @@
         let fastestValue = Infinity;
         let fastestLabel = "";
 
+        let masterBlufferId = null;
+        let topFooled = 0;
+
         let streakPlayerId = null;
         let topStreak = 2; // Require at least 3 in a row for streak badge
 
@@ -326,6 +357,11 @@
         for (const p of players) {
             const s = stats[p.id];
             if (!s) continue;
+
+            if (gameMode === "bluff" && (s.fooledTotal ?? 0) > topFooled) {
+                topFooled = s.fooledTotal;
+                masterBlufferId = p.id;
+            }
 
             if (
                 (gameMode === "classic" || gameMode === "multipleChoice") &&
@@ -361,14 +397,18 @@
             }
         }
 
-        if (fastestPlayerId && fastestLabel) {
+        if (masterBlufferId && topFooled > 0) {
+            badges[masterBlufferId] =
+                `Fooled ${topFooled} ${topFooled === 1 ? "Player" : "Players"}`;
+        }
+        if (fastestPlayerId && fastestLabel && !badges[fastestPlayerId]) {
             badges[fastestPlayerId] = fastestLabel;
         }
         if (streakPlayerId && !badges[streakPlayerId]) {
             badges[streakPlayerId] = `${topStreak}x Streak`;
         }
         if (sharpPlayerId && !badges[sharpPlayerId]) {
-            badges[sharpPlayerId] = `${topCorrect}/${totalRounds} Exact`;
+            badges[sharpPlayerId] = `${topCorrect}/${totalRounds} Spotted`;
         }
         if (closePlayerId && !badges[closePlayerId]) {
             badges[closePlayerId] = `Close Call (${topPartial})`;
@@ -435,9 +475,53 @@
         return () => cancelAnimationFrame(rafId);
     });
 
-    // Live guess evaluation
+    // Live submission evaluation (Classic / Multiple Choice / Race / Music Bluff decoy checks)
     $effect(() => {
-        if (phase !== "guessing" || !currentTrack || !round) return;
+        if (!currentTrack || !round) return;
+
+        if (gameMode === "bluff" && phase === "bluffing") {
+            const entries = Object.entries(guesses);
+            for (const [pid, g] of entries) {
+                if (g?.status !== "locked") continue;
+
+                const evalKey = `bluff_${round.roundNumber}_${pid}_${g.submittedAt}`;
+                if (evaluatedSubmissions.has(evalKey)) continue;
+                evaluatedSubmissions.add(evalKey);
+
+                if (
+                    isExactMatch(g, currentTrack) ||
+                    isTitleMatch(g, currentTrack)
+                ) {
+                    updateGuess(roomCode, pid, {
+                        status: "too_real",
+                        rejectedTitle: g.title,
+                    });
+                    continue;
+                }
+
+                const newTitleKey = norm(g.title);
+                const isDuplicate = entries.some(
+                    ([otherPid, otherG]) =>
+                        otherPid !== pid &&
+                        otherG?.status === "bluff_locked" &&
+                        norm(otherG.title) === newTitleKey,
+                );
+
+                if (isDuplicate) {
+                    updateGuess(roomCode, pid, {
+                        status: "duplicate_bluff",
+                        rejectedTitle: g.title,
+                    });
+                } else {
+                    updateGuess(roomCode, pid, {
+                        status: "bluff_locked",
+                    });
+                }
+            }
+            return;
+        }
+
+        if (phase !== "guessing") return;
 
         const entries = Object.entries(guesses);
         let correctCount = entries.filter(
@@ -491,10 +575,27 @@
         }
     });
 
-    // Auto-Play: Classic / Multiple Choice (auto-advance when all act) & Speed Race (auto-reveal when all finish)
+    // Auto-Play transitions across modes
     $effect(() => {
-        if (!autoAdvance || phase !== "guessing" || !round || isLoadingTrack)
+        if (!autoAdvance || !round || isLoadingTrack) return;
+
+        if (gameMode === "bluff") {
+            if (phase === "bluffing" && allActed) {
+                clearTimeout(autoReplayTimer);
+                clearTimeout(autoAdvanceTimer);
+                autoAdvanceTimer = setTimeout(() => {
+                    handleStartBluffVoting();
+                }, 900);
+            } else if (phase === "voting" && allActed) {
+                clearTimeout(autoAdvanceTimer);
+                autoAdvanceTimer = setTimeout(() => {
+                    handleReveal();
+                }, 900);
+            }
             return;
+        }
+
+        if (phase !== "guessing") return;
 
         if (
             (gameMode === "classic" || gameMode === "multipleChoice") &&
@@ -545,16 +646,21 @@
         clipTimer = setTimeout(() => {
             isPlayingClip = false;
 
-            // Auto-Play: replay current snippet after 5s of silence
+            // Auto-Play: replay current clip after 5s of silence
+            const canAutoReplay =
+                (gameMode === "classic" || gameMode === "multipleChoice") &&
+                phase === "guessing";
+            const canAutoReplayBluff =
+                gameMode === "bluff" && phase === "bluffing";
+
             if (
                 autoAdvance &&
-                (gameMode === "classic" || gameMode === "multipleChoice") &&
-                phase === "guessing" &&
+                (canAutoReplay || canAutoReplayBluff) &&
                 !allActed
             ) {
                 autoReplayTimer = setTimeout(() => {
                     if (
-                        phase === "guessing" &&
+                        (phase === "guessing" || phase === "bluffing") &&
                         !isPlayingClip &&
                         !isLoadingTrack
                     ) {
@@ -635,6 +741,15 @@
         handleNextSnippet();
     }
 
+    function requestStartBluffVoting() {
+        if (pendingPlayers.length > 0) {
+            hapticTap();
+            pendingAction = "startVoting";
+            return;
+        }
+        handleStartBluffVoting();
+    }
+
     function requestReveal() {
         if (pendingPlayers.length > 0) {
             hapticTap();
@@ -649,6 +764,8 @@
         pendingAction = null;
         if (action === "next") {
             await handleNextSnippet();
+        } else if (action === "startVoting") {
+            await handleStartBluffVoting();
         } else if (action === "reveal") {
             await handleReveal();
         } else if (action === "newSong") {
@@ -698,23 +815,31 @@
             await loadTrack(currentTrack.previewUrl);
             loadedUrl = currentTrack.previewUrl;
 
-            const extraRoundData =
-                gameMode === "multipleChoice"
-                    ? {
-                          choices: buildMultipleChoiceOptions(
-                              currentTrack,
-                              filtered,
-                              catalog,
-                              choiceCount,
-                          ),
-                      }
-                    : {};
+            let extraRoundData = {};
+            if (gameMode === "multipleChoice") {
+                extraRoundData = {
+                    choices: buildMultipleChoiceOptions(
+                        currentTrack,
+                        filtered,
+                        catalog,
+                        choiceCount,
+                    ),
+                };
+            } else if (gameMode === "bluff") {
+                extraRoundData = {
+                    phase: "bluffing",
+                    bluffOptions: null,
+                };
+            }
 
             await startRound(roomCode, targetRoundNum, extraRoundData);
 
             if (gameMode === "race") {
                 playSnippet(30, true);
                 isPlayingClip = true;
+            } else if (gameMode === "bluff") {
+                playSnippet(bluffDuration);
+                triggerPlayVisual(bluffDuration);
             } else {
                 playSnippet(BREAKPOINTS[0]);
                 triggerPlayVisual(BREAKPOINTS[0]);
@@ -727,6 +852,67 @@
         } finally {
             isLoadingTrack = false;
         }
+    }
+
+    async function handleStartBluffVoting() {
+        if (!currentTrack) return;
+        hapticSelect();
+        clearTimeout(autoReplayTimer);
+        clearTimeout(autoAdvanceTimer);
+
+        const options = [
+            {
+                id: "real",
+                title: currentTrack.title,
+                artist: currentTrack.artist,
+                authorId: null,
+                authorName: null,
+            },
+        ];
+
+        const seenTitles = new Set([norm(currentTrack.title)]);
+
+        for (const p of players) {
+            const g = guesses[p.id];
+            if (g?.status !== "bluff_locked" || !g?.title) continue;
+            const titleKey = norm(g.title);
+            if (seenTitles.has(titleKey)) continue;
+            seenTitles.add(titleKey);
+
+            options.push({
+                id: `bluff_${p.id}`,
+                title: g.title,
+                artist: g.artist ?? "",
+                authorId: p.id,
+                authorName: p.name,
+            });
+        }
+
+        // If nobody submitted a decoy, add one house decoy so voting still has 2 options
+        if (options.length < 2) {
+            const catalog = await loadSongCatalog();
+            const filtered = filterSongs(roomData?.meta?.settings, catalog);
+            const fallbackList = shuffleArray(
+                filtered.length ? filtered : FALLBACK_CATALOG,
+            );
+            for (const entry of fallbackList) {
+                const parsed = parseCatalogSong(entry);
+                const key = norm(parsed.title);
+                if (parsed.title && key && !seenTitles.has(key)) {
+                    seenTitles.add(key);
+                    options.push({
+                        id: "bluff_house",
+                        title: parsed.title,
+                        artist: parsed.artist,
+                        authorId: "house",
+                        authorName: "House Bot",
+                    });
+                    break;
+                }
+            }
+        }
+
+        await startBluffVoting(roomCode, shuffleArray(options));
     }
 
     async function handleNextRound() {
@@ -749,6 +935,9 @@
             if (gameMode === "race") {
                 playSnippet(30, true);
                 isPlayingClip = true;
+            } else if (gameMode === "bluff") {
+                playSnippet(bluffDuration);
+                triggerPlayVisual(bluffDuration);
             } else {
                 playSnippet(BREAKPOINTS[snippetIndex]);
                 triggerPlayVisual(BREAKPOINTS[snippetIndex]);
@@ -804,6 +993,72 @@
 
         const updatedPlayers = {};
         const updatedGuesses = {};
+
+        if (gameMode === "bluff") {
+            const options = round?.bluffOptions ?? [];
+
+            for (const p of players) {
+                const g = guesses[p.id];
+                const votedOptionId = votes[p.id]?.optionId ?? null;
+                const spottedReal = votedOptionId === "real";
+                const spotPoints = spottedReal ? BLUFF_SPOT_POINTS : 0;
+
+                const myBluffId = `bluff_${p.id}`;
+                const fooledNames = players
+                    .filter(
+                        (other) =>
+                            other.id !== p.id &&
+                            votes[other.id]?.optionId === myBluffId,
+                    )
+                    .map((other) => other.name);
+
+                const foolPoints = fooledNames.length * BLUFF_FOOL_POINTS;
+                const earned = spotPoints + foolPoints;
+
+                let outcome = "timeout";
+                if (spottedReal) {
+                    outcome = "correct";
+                } else if (foolPoints > 0) {
+                    outcome = "partial";
+                } else if (votedOptionId) {
+                    outcome = "wrong";
+                }
+
+                const votedOpt = options.find((o) => o.id === votedOptionId);
+
+                updatedPlayers[p.id] = { score: p.score + earned };
+                updatedGuesses[p.id] = {
+                    status: outcome,
+                    outcome,
+                    pointsEarned: earned,
+                    bluffSpotPoints: spotPoints,
+                    bluffFooledNames: fooledNames,
+                    votedOptionId,
+                    votedTitle: votedOpt?.title ?? null,
+                    votedAuthorName: votedOpt?.authorName ?? null,
+                };
+            }
+
+            recordRoundStats(updatedGuesses);
+
+            await revealRound(
+                roomCode,
+                {
+                    title: currentTrack.title,
+                    artist: currentTrack.artist,
+                    albumArt: currentTrack.albumArt,
+                    albumArtFallback: currentTrack.albumArtFallback,
+                    bluffOptions: options,
+                },
+                updatedPlayers,
+                updatedGuesses,
+            );
+
+            if (await ensureAudioLoaded()) {
+                continueToLoop();
+            }
+            return;
+        }
 
         for (const p of players) {
             const g = guesses[p.id];
@@ -983,6 +1238,132 @@
                 <span>Start</span>
             </button>
         </div>
+    {:else if phase === "bluffing" || phase === "voting"}
+        <!-- Music Bluff Phases -->
+        <div class="round-header">
+            <div class="round-left">
+                <span class="round-label">
+                    {round.roundNumber} / {totalRounds}
+                </span>
+                {#if isPlayingClip}
+                    <span class="eq" aria-hidden="true">
+                        <i></i><i></i><i></i>
+                    </span>
+                {/if}
+            </div>
+            <div class="header-badges">
+                <span class="badge bluff-badge">
+                    {#if phase === "bluffing"}
+                        <EyeOff size={12} />
+                        <span>Write Bluffs</span>
+                    {:else}
+                        <Vote size={12} />
+                        <span>Voting</span>
+                    {/if}
+                </span>
+            </div>
+        </div>
+
+        {#if phase === "bluffing"}
+            <div class="controls">
+                <button
+                    class="btn secondary"
+                    onclick={handleReplay}
+                    disabled={isLoadingTrack}
+                >
+                    <RotateCcw size={16} />
+                    <span>Replay ({bluffDuration}s)</span>
+                </button>
+                <button
+                    class="btn primary"
+                    onclick={requestStartBluffVoting}
+                    disabled={isLoadingTrack}
+                >
+                    <Vote size={16} />
+                    <span>Start Voting</span>
+                </button>
+            </div>
+
+            <button
+                class="btn secondary compact"
+                onclick={() => {
+                    hapticTap();
+                    pendingAction = "newSong";
+                }}
+                disabled={isLoadingTrack}
+            >
+                <Shuffle size={15} />
+                <span>New Song</span>
+            </button>
+
+            <div class="status-list">
+                <h3>Bluffs</h3>
+                {#each players as p (p.id)}
+                    {@const g = guesses[p.id]}
+                    <div class="player-row" animate:flip={{ duration: 280 }}>
+                        <span class="name">
+                            {p.name} <small>{p.score}p</small>
+                        </span>
+                        <span class="pill {g?.status ?? 'thinking'}">
+                            {#if g?.status === "bluff_locked"}
+                                <Lock size={13} />
+                                <span>Ready</span>
+                            {:else if g?.status === "too_real" || g?.status === "duplicate_bluff"}
+                                <AlertCircle size={13} />
+                                <span>Retrying</span>
+                            {:else if g?.status === "skipped"}
+                                <MinusCircle size={13} />
+                                <span>Skip</span>
+                            {:else}
+                                <span>...</span>
+                            {/if}
+                        </span>
+                    </div>
+                {/each}
+            </div>
+        {:else}
+            <!-- Voting Phase -->
+            <div class="controls">
+                <button
+                    class="btn secondary"
+                    onclick={handleReplay}
+                    disabled={isLoadingTrack}
+                >
+                    <RotateCcw size={16} />
+                    <span>Replay</span>
+                </button>
+                <button
+                    class="btn primary"
+                    onclick={requestReveal}
+                    disabled={isLoadingTrack}
+                >
+                    <Eye size={16} />
+                    <span>Reveal</span>
+                </button>
+            </div>
+
+            <div class="status-list">
+                <h3>Votes</h3>
+                {#each players as p (p.id)}
+                    {@const v = votes[p.id]}
+                    <div class="player-row" animate:flip={{ duration: 280 }}>
+                        <span class="name">
+                            {p.name} <small>{p.score}p</small>
+                        </span>
+                        <span
+                            class="pill {v?.optionId ? 'correct' : 'thinking'}"
+                        >
+                            {#if v?.optionId}
+                                <CheckCircle2 size={13} />
+                                <span>Voted</span>
+                            {:else}
+                                <span>...</span>
+                            {/if}
+                        </span>
+                    </div>
+                {/each}
+            </div>
+        {/if}
     {:else if phase === "guessing"}
         <div class="round-header">
             <div class="round-left">
@@ -1171,6 +1552,48 @@
                 <ExternalLink size={13} />
             </a>
 
+            {#if gameMode === "bluff" && (round.reveal?.bluffOptions ?? round.bluffOptions)?.length > 0}
+                {@const bluffList =
+                    round.reveal?.bluffOptions ?? round.bluffOptions}
+                <div class="status-list">
+                    <h3>Bluff Breakdown</h3>
+                    {#each bluffList as opt (opt.id)}
+                        {@const voters = players.filter(
+                            (pl) => votes[pl.id]?.optionId === opt.id,
+                        )}
+                        <div
+                            class="bluff-reveal-card"
+                            class:is-real={opt.id === "real"}
+                        >
+                            <div class="bluff-card-top">
+                                <div class="bluff-track-col">
+                                    <strong>{opt.title}</strong>
+                                    {#if opt.artist}
+                                        <span>{opt.artist}</span>
+                                    {/if}
+                                </div>
+                                <span
+                                    class="bluff-origin"
+                                    class:real-tag={opt.id === "real"}
+                                >
+                                    {opt.id === "real"
+                                        ? "REAL SONG"
+                                        : `Bluff by ${opt.authorName}`}
+                                </span>
+                            </div>
+                            {#if voters.length > 0}
+                                <div class="voter-row">
+                                    <span class="voter-label">Votes:</span>
+                                    {#each voters as v (v.id)}
+                                        <span class="voter-chip">{v.name}</span>
+                                    {/each}
+                                </div>
+                            {/if}
+                        </div>
+                    {/each}
+                </div>
+            {/if}
+
             <div class="status-list">
                 <h3>Scores</h3>
                 {#each players as p, i (p.id)}
@@ -1190,7 +1613,11 @@
                                 </span>
                                 {p.name}
                             </span>
-                            {#if (g?.outcome === "wrong" || g?.outcome === "partial") && g?.title}
+                            {#if gameMode === "bluff" && g?.bluffFooledNames?.length > 0}
+                                <span class="guessed-sub">
+                                    Fooled: {g.bluffFooledNames.join(", ")}
+                                </span>
+                            {:else if (g?.outcome === "wrong" || g?.outcome === "partial") && g?.title}
                                 <span class="guessed-sub">
                                     Guessed: {g.title}{g.artist
                                         ? ` — ${g.artist}`
@@ -1261,6 +1688,10 @@
                     {#if pendingAction === "newSong"}
                         Swap to a different song for this round? Current guesses
                         will be cleared.
+                    {:else if pendingAction === "startVoting"}
+                        {pendingPlayers.length === 1
+                            ? `${pendingPlayers[0].name} hasn't submitted a bluff yet.`
+                            : `${pendingPlayers.length} players haven't submitted a bluff yet.`}
                     {:else}
                         {pendingPlayers.length === 1
                             ? `${pendingPlayers[0].name} hasn't answered yet.`
@@ -1280,6 +1711,8 @@
                     <button class="btn primary" onclick={confirmPendingAction}>
                         {#if pendingAction === "newSong"}
                             New Song
+                        {:else if pendingAction === "startVoting"}
+                            Start Voting
                         {:else if pendingAction === "reveal"}
                             Reveal
                         {:else}
@@ -1508,7 +1941,8 @@
         color: #facc15;
     }
 
-    .choice-badge {
+    .choice-badge,
+    .bluff-badge {
         background: rgba(168, 85, 247, 0.15);
         border-color: rgba(168, 85, 247, 0.35);
         color: #c084fc;
@@ -1585,6 +2019,80 @@
         color: var(--muted);
         text-transform: uppercase;
         letter-spacing: 0.08em;
+    }
+
+    .bluff-reveal-card {
+        display: flex;
+        flex-direction: column;
+        gap: 0.45rem;
+        padding: 0.7rem 0.9rem;
+        border-radius: 12px;
+        background: rgba(7, 11, 20, 0.65);
+        border: 1px solid var(--border);
+    }
+
+    .bluff-reveal-card.is-real {
+        background: rgba(34, 197, 94, 0.12);
+        border-color: rgba(34, 197, 94, 0.4);
+    }
+
+    .bluff-card-top {
+        display: flex;
+        align-items: flex-start;
+        justify-content: space-between;
+        gap: 0.6rem;
+    }
+
+    .bluff-track-col {
+        display: flex;
+        flex-direction: column;
+        min-width: 0;
+    }
+
+    .bluff-track-col strong {
+        font-size: 0.9rem;
+        color: var(--text);
+    }
+
+    .bluff-track-col span {
+        font-size: 0.76rem;
+        color: var(--muted);
+    }
+
+    .bluff-origin {
+        font-size: 0.68rem;
+        font-weight: 700;
+        padding: 0.18rem 0.55rem;
+        border-radius: 999px;
+        background: rgba(168, 85, 247, 0.16);
+        color: #c084fc;
+        flex-shrink: 0;
+    }
+
+    .bluff-origin.real-tag {
+        background: rgba(34, 197, 94, 0.2);
+        color: #4ade80;
+    }
+
+    .voter-row {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 0.35rem;
+    }
+
+    .voter-label {
+        font-size: 0.72rem;
+        color: var(--muted);
+    }
+
+    .voter-chip {
+        font-size: 0.72rem;
+        font-weight: 600;
+        padding: 0.12rem 0.5rem;
+        border-radius: 999px;
+        background: var(--surface-2);
+        color: var(--text);
     }
 
     .player-row {
@@ -1688,9 +2196,16 @@
         color: #f87171;
     }
 
-    .pill.locked {
+    .pill.locked,
+    .pill.bluff_locked {
         background: rgba(56, 189, 248, 0.16);
         color: var(--accent);
+    }
+
+    .pill.too_real,
+    .pill.duplicate_bluff {
+        background: rgba(250, 204, 21, 0.18);
+        color: #facc15;
     }
 
     .pill.skipped {

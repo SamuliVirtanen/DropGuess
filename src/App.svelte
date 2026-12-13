@@ -75,6 +75,7 @@
     totalRounds: 10,
     gameMode: "classic",
     choiceCount: 4,
+    bluffDuration: 15,
     raceRule: "ranked",
     autoAdvance: false,
     matchRule: "exact",

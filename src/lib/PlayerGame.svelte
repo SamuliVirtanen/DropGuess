@@ -9,6 +9,9 @@
         Crown,
         Zap,
         ListChecks,
+        EyeOff,
+        Vote,
+        Sparkles,
         XCircle,
         X,
         RotateCcw,
@@ -16,7 +19,13 @@
         Clock,
     } from "lucide-svelte";
     import { searchSongs } from "./itunes.js";
-    import { submitGuess, submitSkip, clearGuess } from "./roomService.js";
+    import {
+        submitGuess,
+        submitSkip,
+        clearGuess,
+        submitVote,
+        clearVote,
+    } from "./roomService.js";
     import {
         hapticTap,
         hapticSelect,
@@ -72,9 +81,18 @@
     let gameMode = $derived(roomData?.meta?.settings?.gameMode ?? "classic");
     let raceRule = $derived(roomData?.meta?.settings?.raceRule ?? "ranked");
     let choices = $derived(round?.choices ?? []);
+    let bluffOptions = $derived(
+        round?.reveal?.bluffOptions ?? round?.bluffOptions ?? [],
+    );
     let myGuess = $derived(roomData?.guesses?.[myId] ?? null);
+    let myVote = $derived(roomData?.votes?.[myId] ?? null);
     let guesses = $derived(roomData?.guesses ?? {});
+    let votes = $derived(roomData?.votes ?? {});
     let myScore = $derived(roomData?.players?.[myId]?.score ?? 0);
+
+    let votedOption = $derived(
+        bluffOptions.find((o) => o.id === myVote?.optionId) ?? null,
+    );
 
     let revealOutcome = $derived.by(() => {
         if (!myGuess) return "timeout";
@@ -124,7 +142,7 @@
     });
 
     $effect(() => {
-        if (phase !== "guessing") {
+        if (phase !== "guessing" && phase !== "bluffing") {
             isSearchFocused = false;
             showSkipConfirm = false;
         }
@@ -164,7 +182,18 @@
         const roundNum = round?.roundNumber ?? 0;
         if (!roundNum) return;
 
-        if (phase === "guessing") {
+        if (phase === "bluffing") {
+            if (
+                myGuess?.status === "too_real" ||
+                myGuess?.status === "duplicate_bluff"
+            ) {
+                const key = `${roundNum}_bluff_reject_${myGuess.rejectedTitle}`;
+                if (lastHapticKey !== key) {
+                    lastHapticKey = key;
+                    hapticWarning();
+                }
+            }
+        } else if (phase === "guessing") {
             if (myGuess?.status === "correct") {
                 const key = `${roundNum}_guessing_correct`;
                 if (lastHapticKey !== key) {
@@ -182,7 +211,7 @@
             if (revealOutcome === "correct" || revealOutcome === "partial") {
                 const key = `${roundNum}_reveal_correct`;
                 if (
-                    !lastHapticKey.startsWith(`${roundNum}_`) &&
+                    !lastHapticKey.startsWith(`${roundNum}_reveal`) &&
                     lastHapticKey !== key
                 ) {
                     lastHapticKey = key;
@@ -328,12 +357,29 @@
         });
     }
 
+    async function handleVoteOption(option) {
+        if (option.authorId === myId) return;
+        hapticSelect();
+        await submitVote(roomCode, myId, option.id);
+    }
+
     async function handleUnlockGuess() {
         if (isUnlocking) return;
         isUnlocking = true;
         hapticSelect();
         try {
             await clearGuess(roomCode, myId);
+        } finally {
+            isUnlocking = false;
+        }
+    }
+
+    async function handleUnlockVote() {
+        if (isUnlocking) return;
+        isUnlocking = true;
+        hapticSelect();
+        try {
+            await clearVote(roomCode, myId);
         } finally {
             isUnlocking = false;
         }
@@ -355,6 +401,274 @@
             <h2>Get ready!</h2>
             <p>Waiting for host...</p>
         </div>
+    {:else if phase === "bluffing"}
+        <!-- Music Bluff: Step 1 (Submit Decoy) -->
+        <div class="header-row">
+            <span class="round-tag">#{round.roundNumber}</span>
+            <div class="header-badges">
+                <span class="badge choice-badge">
+                    <EyeOff size={12} />
+                    <span>Write Bluff</span>
+                </span>
+                <span class="badge">+500p / +250p</span>
+            </div>
+        </div>
+
+        {#if myGuess?.status === "bluff_locked" || myGuess?.status === "locked"}
+            <div class="locked-box" in:scale={{ duration: 160, start: 0.96 }}>
+                <Lock size={18} class="lock-icon" />
+                <div class="locked-copy">
+                    <strong>Bluff Locked In</strong>
+                    <p>
+                        {myGuess.title}{myGuess.artist
+                            ? ` — ${myGuess.artist}`
+                            : ""}
+                    </p>
+                </div>
+                <button
+                    type="button"
+                    class="change-btn"
+                    onclick={handleUnlockGuess}
+                    disabled={isUnlocking}
+                >
+                    <RotateCcw size={13} />
+                    <span>Change</span>
+                </button>
+            </div>
+        {:else if myGuess?.status === "skipped"}
+            <div
+                class="locked-box muted"
+                in:scale={{ duration: 160, start: 0.96 }}
+            >
+                <MinusCircle size={18} />
+                <div class="locked-copy">
+                    <strong>Bluff Skipped</strong>
+                    <p>You can still vote once voting starts</p>
+                </div>
+            </div>
+        {:else}
+            {#if myGuess?.status === "too_real"}
+                <div
+                    class="bluff-notice"
+                    in:scale={{ duration: 150, start: 0.96 }}
+                >
+                    <Sparkles size={18} />
+                    <div>
+                        <strong>You found the actual song!</strong>
+                        <span>
+                            "{myGuess.rejectedTitle}" is the real track — pick a
+                            fake one to fool others.
+                        </span>
+                    </div>
+                </div>
+            {:else if myGuess?.status === "duplicate_bluff"}
+                <div
+                    class="bluff-notice"
+                    in:scale={{ duration: 150, start: 0.96 }}
+                >
+                    <Sparkles size={18} />
+                    <div>
+                        <strong>Already taken!</strong>
+                        <span>
+                            Another player already picked "{myGuess.rejectedTitle}"
+                            — choose a different fake.
+                        </span>
+                    </div>
+                </div>
+            {:else}
+                <p class="bluff-prompt">
+                    Pick a convincing <strong>fake song</strong> to fool other players:
+                </p>
+            {/if}
+
+            <div class="search-wrap" bind:this={searchWrapEl}>
+                <div class="input-box">
+                    {#if isSearching}
+                        <Loader2 size={16} class="search-icon spin" />
+                    {:else}
+                        <Search size={16} class="search-icon" />
+                    {/if}
+                    <input
+                        type="text"
+                        placeholder="Search a fake song..."
+                        bind:this={searchInputEl}
+                        value={searchQuery}
+                        onfocus={handleSearchFocus}
+                        onblur={handleSearchBlur}
+                        oninput={handleSearchInput}
+                        autocomplete="off"
+                    />
+                    {#if searchQuery.length > 0}
+                        <button
+                            type="button"
+                            class="clear-btn"
+                            onmousedown={(e) => e.preventDefault()}
+                            onclick={clearSearchInput}
+                            aria-label="Clear search"
+                        >
+                            <X size={15} />
+                        </button>
+                    {/if}
+                </div>
+
+                {#if isFallbackSearch}
+                    <p class="fallback-note">
+                        Search busy — showing backup song list
+                    </p>
+                {/if}
+
+                {#if suggestions.length > 0}
+                    <ul class="results">
+                        {#each suggestions as track (track.trackId)}
+                            <li>
+                                <button
+                                    type="button"
+                                    class="result-item"
+                                    onclick={() => selectTrack(track)}
+                                >
+                                    {#if track.albumArtFallback}
+                                        <img
+                                            src={track.albumArtFallback}
+                                            alt=""
+                                            referrerpolicy="no-referrer"
+                                        />
+                                    {/if}
+                                    <div class="track-info">
+                                        <strong>{track.title}</strong>
+                                        {#if track.artist}
+                                            <span>{track.artist}</span>
+                                        {/if}
+                                    </div>
+                                </button>
+                            </li>
+                        {/each}
+                    </ul>
+                {:else if noResults && !isSearching && searchQuery.trim().length >= 4}
+                    <div class="no-results" in:fade={{ duration: 120 }}>
+                        No matching songs found — check spelling or try
+                        artist/title
+                    </div>
+                {/if}
+            </div>
+
+            <button
+                class="btn secondary skip-btn"
+                onclick={() => {
+                    hapticTap();
+                    showSkipConfirm = true;
+                }}
+            >
+                <MinusCircle size={15} />
+                <span>Skip Bluff</span>
+            </button>
+        {/if}
+
+        {#if showProgress}
+            <div
+                class="status-list"
+                class:mobile-hidden={isSearchFocused &&
+                    (suggestions.length > 0 || noResults)}
+            >
+                <h3>Players</h3>
+                {#each players as p (p.id)}
+                    {@const g = guesses[p.id]}
+                    <div class="player-row" class:is-me={p.id === myId}>
+                        <span class="p-name">{p.name}</span>
+                        <span class="pill {g?.status ?? 'thinking'}">
+                            {#if g?.status === "bluff_locked"}
+                                <Lock size={13} />
+                                <span>Ready</span>
+                            {:else if g?.status === "skipped"}
+                                <MinusCircle size={13} />
+                                <span>Skip</span>
+                            {:else}
+                                <span>...</span>
+                            {/if}
+                        </span>
+                    </div>
+                {/each}
+            </div>
+        {/if}
+    {:else if phase === "voting"}
+        <!-- Music Bluff: Step 2 (Vote for the Real Song) -->
+        <div class="header-row">
+            <span class="round-tag">#{round.roundNumber}</span>
+            <span class="badge choice-badge">
+                <Vote size={12} />
+                <span>Spot the Real Song</span>
+            </span>
+        </div>
+
+        {#if myVote?.optionId}
+            <div class="locked-box" in:scale={{ duration: 160, start: 0.96 }}>
+                <Lock size={18} class="lock-icon" />
+                <div class="locked-copy">
+                    <strong>Vote Locked In</strong>
+                    <p>
+                        {votedOption?.title ?? "Selected"}{votedOption?.artist
+                            ? ` — ${votedOption.artist}`
+                            : ""}
+                    </p>
+                </div>
+                <button
+                    type="button"
+                    class="change-btn"
+                    onclick={handleUnlockVote}
+                    disabled={isUnlocking}
+                >
+                    <RotateCcw size={13} />
+                    <span>Change</span>
+                </button>
+            </div>
+        {:else}
+            <div class="choice-list">
+                {#each bluffOptions as option, idx (option.id)}
+                    {@const isMine = option.authorId === myId}
+                    <button
+                        type="button"
+                        class="choice-btn"
+                        class:own-bluff={isMine}
+                        disabled={isMine}
+                        onclick={() => handleVoteOption(option)}
+                    >
+                        <span class="choice-letter">
+                            {String.fromCharCode(65 + idx)}
+                        </span>
+                        <div class="choice-copy">
+                            <strong>{option.title}</strong>
+                            {#if option.artist}
+                                <span>{option.artist}</span>
+                            {/if}
+                        </div>
+                        {#if isMine}
+                            <span class="own-tag">Your Bluff</span>
+                        {/if}
+                    </button>
+                {/each}
+            </div>
+        {/if}
+
+        {#if showProgress}
+            <div class="status-list">
+                <h3>Votes</h3>
+                {#each players as p (p.id)}
+                    {@const v = votes[p.id]}
+                    <div class="player-row" class:is-me={p.id === myId}>
+                        <span class="p-name">{p.name}</span>
+                        <span
+                            class="pill {v?.optionId ? 'correct' : 'thinking'}"
+                        >
+                            {#if v?.optionId}
+                                <CheckCircle2 size={13} />
+                                <span>Voted</span>
+                            {:else}
+                                <span>...</span>
+                            {/if}
+                        </span>
+                    </div>
+                {/each}
+            </div>
+        {/if}
     {:else if phase === "guessing"}
         {#if myGuess?.status === "correct" && myGuess?.reveal}
             <div class="reveal" in:scale={{ duration: 200, start: 0.95 }}>
@@ -639,7 +953,75 @@
         {/if}
     {:else if phase === "revealing"}
         <div class="reveal" in:fade={{ duration: 200 }}>
-            {#if revealOutcome === "correct"}
+            {#if gameMode === "bluff"}
+                {@const fooledCount = myGuess?.bluffFooledNames?.length ?? 0}
+                {@const earned = myGuess?.pointsEarned ?? 0}
+                {#if revealOutcome === "correct"}
+                    <div
+                        class="verdict-banner correct"
+                        in:scale={{ duration: 200, start: 0.95 }}
+                    >
+                        <div class="verdict-icon">
+                            <CheckCircle2 size={24} />
+                        </div>
+                        <div class="verdict-copy">
+                            <strong>
+                                {fooledCount > 0
+                                    ? `Spotted It & Fooled ${fooledCount}!`
+                                    : "Spotted the Real Song!"}
+                            </strong>
+                            <span>+{earned} points</span>
+                        </div>
+                    </div>
+                {:else if revealOutcome === "partial"}
+                    <div
+                        class="verdict-banner partial"
+                        in:scale={{ duration: 200, start: 0.95 }}
+                    >
+                        <div class="verdict-icon">
+                            <Sparkles size={24} />
+                        </div>
+                        <div class="verdict-copy">
+                            <strong>
+                                Fooled {fooledCount}
+                                {fooledCount === 1 ? "Player" : "Players"}! (+{earned}p)
+                            </strong>
+                            <span>
+                                {myGuess?.votedAuthorName
+                                    ? `You fell for ${myGuess.votedAuthorName}'s bluff`
+                                    : "You missed the real song"}
+                            </span>
+                        </div>
+                    </div>
+                {:else if revealOutcome === "wrong"}
+                    <div
+                        class="verdict-banner wrong"
+                        in:scale={{ duration: 200, start: 0.95 }}
+                    >
+                        <div class="verdict-icon">
+                            <XCircle size={24} />
+                        </div>
+                        <div class="verdict-copy">
+                            <strong>Fooled! (0p)</strong>
+                            <span>
+                                {myGuess?.votedAuthorName
+                                    ? `You voted for ${myGuess.votedAuthorName}'s bluff`
+                                    : `You voted for: ${myGuess?.votedTitle ?? ""}`}
+                            </span>
+                        </div>
+                    </div>
+                {:else}
+                    <div class="verdict-banner neutral">
+                        <div class="verdict-icon">
+                            <Clock size={22} />
+                        </div>
+                        <div class="verdict-copy">
+                            <strong>No Vote (0p)</strong>
+                            <span>You didn't vote in time</span>
+                        </div>
+                    </div>
+                {/if}
+            {:else if revealOutcome === "correct"}
                 <div
                     class="verdict-banner correct"
                     in:scale={{ duration: 200, start: 0.95 }}
@@ -748,7 +1130,50 @@
                 <ExternalLink size={13} />
             </a>
 
-            {#if gameMode === "multipleChoice" && choices.length > 0}
+            {#if gameMode === "bluff" && bluffOptions.length > 0}
+                <div class="reveal-choices">
+                    <h3>Bluffs & Votes</h3>
+                    <div class="reveal-choices-list">
+                        {#each bluffOptions as opt (opt.id)}
+                            {@const isReal = opt.id === "real"}
+                            {@const voters = players.filter(
+                                (pl) => votes[pl.id]?.optionId === opt.id,
+                            )}
+                            <div
+                                class="bluff-reveal-card"
+                                class:is-real={isReal}
+                            >
+                                <div class="bluff-card-top">
+                                    <div class="choice-copy">
+                                        <strong>{opt.title}</strong>
+                                        {#if opt.artist}
+                                            <span>{opt.artist}</span>
+                                        {/if}
+                                    </div>
+                                    <span
+                                        class="bluff-origin"
+                                        class:real-tag={isReal}
+                                    >
+                                        {isReal
+                                            ? "REAL SONG"
+                                            : `Bluff by ${opt.authorName}`}
+                                    </span>
+                                </div>
+                                {#if voters.length > 0}
+                                    <div class="voter-row">
+                                        <span class="voter-label">Votes:</span>
+                                        {#each voters as v (v.id)}
+                                            <span class="voter-chip">
+                                                {v.name}
+                                            </span>
+                                        {/each}
+                                    </div>
+                                {/if}
+                            </div>
+                        {/each}
+                    </div>
+                </div>
+            {:else if gameMode === "multipleChoice" && choices.length > 0}
                 <div class="reveal-choices">
                     <h3>Options</h3>
                     <div class="reveal-choices-list">
@@ -828,8 +1253,14 @@
                 class="modal"
                 transition:scale={{ duration: 150, start: 0.96 }}
             >
-                <h3>Skip?</h3>
-                <p>You won't be able to guess this clip.</p>
+                <h3>
+                    {gameMode === "bluff" ? "Skip Bluff?" : "Skip?"}
+                </h3>
+                <p>
+                    {gameMode === "bluff"
+                        ? "You won't submit a decoy, but you can still vote."
+                        : "You won't be able to guess this clip."}
+                </p>
                 <div class="modal-actions">
                     <button
                         class="btn secondary"
@@ -908,7 +1339,46 @@
         color: #c084fc;
     }
 
-    /* Multiple Choice Buttons — flow naturally with page scroll */
+    .bluff-prompt {
+        margin: 0;
+        font-size: 0.86rem;
+        color: var(--muted);
+        text-align: center;
+    }
+
+    .bluff-prompt strong {
+        color: var(--text);
+    }
+
+    .bluff-notice {
+        display: flex;
+        align-items: center;
+        gap: 0.65rem;
+        padding: 0.72rem 0.9rem;
+        border-radius: 12px;
+        background: rgba(250, 204, 21, 0.15);
+        border: 1.5px solid rgba(250, 204, 21, 0.48);
+        color: #facc15;
+        text-align: left;
+    }
+
+    .bluff-notice :global(svg) {
+        flex-shrink: 0;
+    }
+
+    .bluff-notice strong {
+        display: block;
+        font-size: 0.9rem;
+    }
+
+    .bluff-notice span {
+        display: block;
+        font-size: 0.78rem;
+        opacity: 0.92;
+        margin-top: 0.12rem;
+    }
+
+    /* Multiple Choice & Bluff Voting Buttons — flow naturally with page scroll */
     .choice-list {
         display: flex;
         flex-direction: column;
@@ -947,14 +1417,31 @@
         gap: 0.65rem;
     }
 
-    .choice-btn:hover {
+    .choice-btn:hover:not(:disabled) {
         border-color: rgba(56, 189, 248, 0.45);
     }
 
-    .choice-btn:active {
+    .choice-btn:active:not(:disabled) {
         transform: scale(0.985);
         border-color: rgba(56, 189, 248, 0.65);
         background: rgba(56, 189, 248, 0.14);
+    }
+
+    .choice-btn.own-bluff {
+        opacity: 0.62;
+        cursor: default;
+        border-style: dashed;
+        border-color: rgba(168, 85, 247, 0.4);
+    }
+
+    .own-tag {
+        font-size: 0.68rem;
+        font-weight: 700;
+        padding: 0.18rem 0.55rem;
+        border-radius: 999px;
+        background: rgba(168, 85, 247, 0.18);
+        color: #c084fc;
+        flex-shrink: 0;
     }
 
     .choice-letter {
@@ -1020,6 +1507,64 @@
         display: flex;
         flex-direction: column;
         gap: 0.4rem;
+    }
+
+    .bluff-reveal-card {
+        display: flex;
+        flex-direction: column;
+        gap: 0.4rem;
+        padding: 0.65rem 0.85rem;
+        border-radius: 10px;
+        background: rgba(7, 11, 20, 0.6);
+        border: 1px solid var(--border);
+    }
+
+    .bluff-reveal-card.is-real {
+        background: rgba(34, 197, 94, 0.14);
+        border-color: rgba(34, 197, 94, 0.42);
+    }
+
+    .bluff-card-top {
+        display: flex;
+        align-items: flex-start;
+        justify-content: space-between;
+        gap: 0.5rem;
+    }
+
+    .bluff-origin {
+        font-size: 0.68rem;
+        font-weight: 700;
+        padding: 0.16rem 0.5rem;
+        border-radius: 999px;
+        background: rgba(168, 85, 247, 0.16);
+        color: #c084fc;
+        flex-shrink: 0;
+    }
+
+    .bluff-origin.real-tag {
+        background: rgba(34, 197, 94, 0.2);
+        color: #4ade80;
+    }
+
+    .voter-row {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 0.3rem;
+    }
+
+    .voter-label {
+        font-size: 0.7rem;
+        color: var(--muted);
+    }
+
+    .voter-chip {
+        font-size: 0.7rem;
+        font-weight: 600;
+        padding: 0.1rem 0.45rem;
+        border-radius: 999px;
+        background: var(--surface-2);
+        color: var(--text);
     }
 
     .reveal-choice-row {
@@ -1658,7 +2203,8 @@
         color: #f87171;
     }
 
-    .pill.locked {
+    .pill.locked,
+    .pill.bluff_locked {
         background: rgba(56, 189, 248, 0.16);
         color: var(--accent);
     }

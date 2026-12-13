@@ -4,6 +4,7 @@
         Clock,
         Zap,
         ListChecks,
+        EyeOff,
         Play,
         Hand,
         Music,
@@ -18,6 +19,7 @@
     import { hapticTap } from "./haptics.js";
 
     const CHOICE_COUNTS = [4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16];
+    const BLUFF_DURATIONS = [8, 15, 30];
 
     const GAME_MODES = [
         {
@@ -42,12 +44,21 @@
             description: "Pick from 4–16 song buttons — no typing needed",
             icon: ListChecks,
         },
+        {
+            id: "bluff",
+            title: "Music Bluff",
+            tag: "Fibbage-Style",
+            description:
+                "Submit a fake song to fool friends, then spot the real one",
+            icon: EyeOff,
+        },
     ];
 
     let { settings, matchingSongCount = 0, onApplySetting } = $props();
 
     let gameMode = $derived(settings?.gameMode ?? "classic");
     let choiceCount = $derived(settings?.choiceCount ?? 4);
+    let bluffDuration = $derived(settings?.bluffDuration ?? 15);
     let raceRule = $derived(settings?.raceRule ?? "ranked");
     let matchRule = $derived(settings?.matchRule ?? "exact");
     let totalRounds = $derived(settings?.totalRounds ?? 10);
@@ -152,6 +163,26 @@
                     {/each}
                 </div>
             </div>
+        {:else if gameMode === "bluff"}
+            <div class="sub-group">
+                <div class="label-row">
+                    <span class="block-label">Clip Length</span>
+                    <span class="sub-hint">+500p spot • +250p per fool</span>
+                </div>
+                <div class="segmented three-col">
+                    {#each BLUFF_DURATIONS as secs}
+                        <button
+                            type="button"
+                            class="seg-btn"
+                            class:selected={bluffDuration === secs}
+                            onclick={() =>
+                                applyWithHaptic({ bluffDuration: secs })}
+                        >
+                            {secs}s
+                        </button>
+                    {/each}
+                </div>
+            </div>
         {:else}
             {#if gameMode === "race"}
                 <div class="sub-group">
@@ -241,9 +272,9 @@
 
     <div class="settings-block">
         <div class="label-row">
-            <span class="block-label">Clip Control</span>
+            <span class="block-label">Round Flow</span>
             <span class="sub-hint">
-                {autoAdvance ? "Advances automatically" : "Host advances clips"}
+                {autoAdvance ? "Advances automatically" : "Host advances steps"}
             </span>
         </div>
         <div class="segmented two-col">
