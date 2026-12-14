@@ -248,23 +248,23 @@
 
     let modalMessage = $derived.by(() => {
         if (pendingAction === "newSong") {
-            return "Swap to a different song for this round? Current guesses will be cleared.";
+            return t("modal.newSongConfirm");
         }
         if (pendingAction === "startVoting") {
             return pendingPlayers.length === 1
-                ? `${pendingPlayers[0].name} hasn't submitted a bluff yet.`
-                : `${pendingPlayers.length} players haven't submitted a bluff yet.`;
+                ? t("modal.oneMissingBluff", { name: pendingPlayers[0].name })
+                : t("modal.manyMissingBluff", { count: pendingPlayers.length });
         }
         return pendingPlayers.length === 1
-            ? `${pendingPlayers[0].name} hasn't answered yet.`
-            : `${pendingPlayers.length} players haven't answered yet.`;
+            ? t("modal.oneMissingAnswer", { name: pendingPlayers[0].name })
+            : t("modal.manyMissingAnswer", { count: pendingPlayers.length });
     });
 
     let modalConfirmLabel = $derived.by(() => {
-        if (pendingAction === "newSong") return "New Song";
-        if (pendingAction === "startVoting") return "Start Voting";
-        if (pendingAction === "reveal") return "Reveal";
-        return "Continue";
+        if (pendingAction === "newSong") return t("host.newSong");
+        if (pendingAction === "startVoting") return t("host.startVoting");
+        if (pendingAction === "reveal") return t("host.reveal");
+        return t("modal.continue");
     });
 
     function dismissIosTip() {
@@ -627,9 +627,7 @@
             const catalog = await loadSongCatalog();
             const filtered = filterSongs(settings, catalog);
             if (!filtered.length) {
-                throw new Error(
-                    "No songs match the selected region/genre filters.",
-                );
+                throw new Error(t("host.errorNoSongs"));
             }
 
             let track = null;
@@ -662,9 +660,7 @@
             }
 
             if (!track) {
-                throw new Error(
-                    "Could not load a song preview right now. Tap Try Again.",
-                );
+                throw new Error(t("host.errorLoadPreview"));
             }
 
             currentTrack = track;
@@ -707,8 +703,7 @@
         } catch (err) {
             console.error("Failed to load round:", err);
             hapticError();
-            loadError =
-                err?.message || "Could not load song preview. Tap Try Again.";
+            loadError = err?.message || t("host.errorLoadPreview");
         } finally {
             isLoadingTrack = false;
         }
@@ -955,7 +950,7 @@
             <div class="spinner">
                 <Disc3 size={34} />
             </div>
-            <span>Loading song...</span>
+            <span>{t("host.loadingSong")}</span>
         </div>
     {/if}
 
@@ -967,14 +962,12 @@
 
     {#if showIosAudioTip}
         <div class="ios-tip" transition:fade={{ duration: 120 }}>
-            <span>
-                On iPhone/iPad, turn off Silent Mode so game audio can play.
-            </span>
+            <span>{t("host.iosSilentTip")}</span>
             <button
                 type="button"
                 class="tip-close"
                 onclick={dismissIosTip}
-                aria-label="Dismiss tip"
+                aria-label={t("host.dismissTip")}
             >
                 <X size={13} />
             </button>
@@ -997,7 +990,7 @@
                 disabled={isLoadingTrack}
             >
                 <RotateCcw size={14} />
-                <span>Try Again</span>
+                <span>{t("host.tryAgain")}</span>
             </button>
         </div>
     {/if}
@@ -1006,8 +999,11 @@
         <div class="idle-state">
             <h2>
                 {isTurnBased
-                    ? `${totalRounds} rounds (${turnOrderPlayers.length} turns/round)`
-                    : `${totalRounds} songs ready`}
+                    ? t("host.roundsTurnReady", {
+                          rounds: totalRounds,
+                          turns: turnOrderPlayers.length,
+                      })
+                    : t("host.songsReady", { rounds: totalRounds })}
             </h2>
             <button
                 class="btn primary"
@@ -1015,7 +1011,7 @@
                 disabled={isLoadingTrack}
             >
                 <Play size={18} fill="currentColor" />
-                <span>Start</span>
+                <span>{t("host.start")}</span>
             </button>
         </div>
     {:else if phase === "bluffing" || phase === "voting"}
@@ -1038,10 +1034,10 @@
                 <span class="badge bluff-badge">
                     {#if phase === "bluffing"}
                         <EyeOff size={12} />
-                        <span>Write Bluffs</span>
+                        <span>{t("host.writeBluffs")}</span>
                     {:else}
                         <Vote size={12} />
-                        <span>Voting</span>
+                        <span>{t("host.voting")}</span>
                     {/if}
                 </span>
             </div>
@@ -1055,7 +1051,7 @@
                     disabled={isLoadingTrack}
                 >
                     <RotateCcw size={16} />
-                    <span>Replay ({bluffDuration}s)</span>
+                    <span>{t("host.replaySecs", { secs: bluffDuration })}</span>
                 </button>
                 <button
                     class="btn primary"
@@ -1063,7 +1059,7 @@
                     disabled={isLoadingTrack}
                 >
                     <Vote size={16} />
-                    <span>Start Voting</span>
+                    <span>{t("host.startVoting")}</span>
                 </button>
             </div>
 
@@ -1076,11 +1072,11 @@
                 disabled={isLoadingTrack}
             >
                 <Shuffle size={15} />
-                <span>New Song</span>
+                <span>{t("host.newSong")}</span>
             </button>
 
             <PlayerStatusList
-                title="Bluffs"
+                title={t("host.bluffs")}
                 mode="bluffing"
                 {players}
                 {guesses}
@@ -1095,7 +1091,7 @@
                     disabled={isLoadingTrack}
                 >
                     <RotateCcw size={16} />
-                    <span>Replay</span>
+                    <span>{t("host.replay")}</span>
                 </button>
                 <button
                     class="btn primary"
@@ -1103,12 +1099,12 @@
                     disabled={isLoadingTrack}
                 >
                     <Eye size={16} />
-                    <span>Reveal</span>
+                    <span>{t("host.reveal")}</span>
                 </button>
             </div>
 
             <PlayerStatusList
-                title="Votes"
+                title={t("host.votes")}
                 mode="voting"
                 {players}
                 {votes}
@@ -1121,7 +1117,12 @@
             <div class="round-left">
                 <span class="round-label">
                     {isTurnBased
-                        ? `Round ${round.roundNumber}/${totalRounds} • Turn ${currentTurnIndex + 1}/${currentTurnTotal}`
+                        ? t("host.roundTurnLabel", {
+                              round: round.roundNumber,
+                              total: totalRounds,
+                              turn: currentTurnIndex + 1,
+                              turnTotal: currentTurnTotal,
+                          })
                         : `${round.roundNumber} / ${totalRounds}`}
                 </span>
                 {#if isPlayingClip}
@@ -1139,7 +1140,9 @@
                     <span class="badge race-badge">
                         <Zap size={12} />
                         <span>
-                            {raceRule === "first" ? "First Wins" : "Race"}
+                            {raceRule === "first"
+                                ? t("settings.firstWins")
+                                : t("host.race")}
                         </span>
                     </span>
                 {:else if gameMode === "reverse"}
@@ -1147,8 +1150,11 @@
                         <Rewind size={12} />
                         <span>
                             {reverseInput === "choices"
-                                ? `Reverse (${round.choices?.length ?? choiceCount})`
-                                : "Reverse Race"}
+                                ? t("host.reverseChoices", {
+                                      count:
+                                          round.choices?.length ?? choiceCount,
+                                  })
+                                : t("host.reverseRace")}
                         </span>
                     </span>
                 {:else if gameMode === "multipleChoice" && choicePlayStyle === "full30"}
@@ -1161,7 +1167,7 @@
                 {:else if gameMode === "yearGuess"}
                     <span class="badge year-badge">
                         <Calendar size={12} />
-                        <span>Year Guess</span>
+                        <span>{t("mode.yearGuess.tag")}</span>
                     </span>
                 {:else}
                     {#if gameMode === "multipleChoice"}
@@ -1195,7 +1201,7 @@
                     disabled={isLoadingTrack}
                 >
                     <RotateCcw size={16} />
-                    <span>Replay ({yearDuration}s)</span>
+                    <span>{t("host.replaySecs", { secs: yearDuration })}</span>
                 </button>
                 <button
                     class="btn primary"
@@ -1203,7 +1209,7 @@
                     disabled={isLoadingTrack}
                 >
                     <Eye size={16} />
-                    <span>Reveal</span>
+                    <span>{t("host.reveal")}</span>
                 </button>
             </div>
 
@@ -1216,7 +1222,7 @@
                 disabled={isLoadingTrack}
             >
                 <Shuffle size={15} />
-                <span>New Song</span>
+                <span>{t("host.newSong")}</span>
             </button>
         {:else if isStepBasedMode}
             {#if gameMode === "lowpass"}
@@ -1246,7 +1252,7 @@
                     disabled={isLoadingTrack}
                 >
                     <RotateCcw size={16} />
-                    <span>Replay</span>
+                    <span>{t("host.replay")}</span>
                 </button>
                 <button
                     class="btn primary"
@@ -1255,15 +1261,21 @@
                 >
                     {#if allAnsweredCorrectly || snippetIndex >= BREAKPOINTS.length - 1}
                         <Eye size={16} />
-                        <span>Reveal</span>
+                        <span>{t("host.reveal")}</span>
                     {:else if gameMode === "lowpass"}
                         <SkipForward size={16} />
                         <span>
-                            Clearer ({LOWPASS_LABELS[snippetIndex + 1]})
+                            {t("host.clearer", {
+                                label: LOWPASS_LABELS[snippetIndex + 1],
+                            })}
                         </span>
                     {:else}
                         <SkipForward size={16} />
-                        <span>Next ({BREAKPOINTS[snippetIndex + 1]}s)</span>
+                        <span>
+                            {t("host.nextSecs", {
+                                secs: BREAKPOINTS[snippetIndex + 1],
+                            })}
+                        </span>
                     {/if}
                 </button>
             </div>
@@ -1275,7 +1287,7 @@
                     disabled={isLoadingTrack}
                 >
                     <Eye size={15} />
-                    <span>Reveal</span>
+                    <span>{t("host.reveal")}</span>
                 </button>
                 <button
                     class="btn secondary compact"
@@ -1286,7 +1298,7 @@
                     disabled={isLoadingTrack}
                 >
                     <Shuffle size={15} />
-                    <span>New Song</span>
+                    <span>{t("host.newSong")}</span>
                 </button>
             </div>
         {:else}
@@ -1309,7 +1321,7 @@
                     disabled={isLoadingTrack}
                 >
                     <RotateCcw size={16} />
-                    <span>Restart</span>
+                    <span>{t("host.restart")}</span>
                 </button>
                 <button
                     class="btn primary"
@@ -1317,7 +1329,7 @@
                     disabled={isLoadingTrack}
                 >
                     <Eye size={16} />
-                    <span>Reveal</span>
+                    <span>{t("host.reveal")}</span>
                 </button>
             </div>
 
@@ -1330,7 +1342,7 @@
                 disabled={isLoadingTrack}
             >
                 <Shuffle size={15} />
-                <span>New Song</span>
+                <span>{t("host.newSong")}</span>
             </button>
         {/if}
 
@@ -1365,7 +1377,11 @@
             {#if round.reveal?.releaseYear}
                 <div class="year-reveal-pill">
                     <Calendar size={14} />
-                    <span>Released {round.reveal.releaseYear}</span>
+                    <span>
+                        {t("game.releasedYear", {
+                            year: round.reveal.releaseYear,
+                        })}
+                    </span>
                 </div>
             {/if}
 
@@ -1382,7 +1398,7 @@
 
             {#if gameMode === "bluff"}
                 <BluffRevealList
-                    title="Bluff Breakdown"
+                    title={t("host.bluffBreakdown")}
                     options={round.reveal?.bluffOptions ??
                         round.bluffOptions ??
                         []}
@@ -1396,7 +1412,7 @@
 
             {#if isLastRound}
                 <button class="btn primary" onclick={handleFinishGame}>
-                    <span>Finish</span>
+                    <span>{t("host.finish")}</span>
                 </button>
             {:else}
                 <button
@@ -1408,13 +1424,22 @@
                     <span>
                         {#if isTurnBased}
                             {#if hasMoreTurnsInRound && nextTurnPlayer}
-                                Next Turn ({nextTurnPlayer.name} • R{round.roundNumber}/{totalRounds})
+                                {t("host.nextTurn", {
+                                    name: nextTurnPlayer.name,
+                                    round: round.roundNumber,
+                                    total: totalRounds,
+                                })}
                             {:else}
-                                Start Round {round.roundNumber +
-                                    1}/{totalRounds}
+                                {t("host.startRound", {
+                                    round: round.roundNumber + 1,
+                                    total: totalRounds,
+                                })}
                             {/if}
                         {:else}
-                            Next Song ({round.roundNumber + 1}/{totalRounds})
+                            {t("host.nextSong", {
+                                round: round.roundNumber + 1,
+                                total: totalRounds,
+                            })}
                         {/if}
                     </span>
                 </button>
@@ -1424,9 +1449,11 @@
 
     <ConfirmModal
         open={Boolean(pendingAction)}
-        title="Are you sure?"
+        title={t("modal.areYouSure")}
         message={modalMessage}
-        cancelLabel={pendingAction === "newSong" ? "Cancel" : "Wait"}
+        cancelLabel={pendingAction === "newSong"
+            ? t("app.cancel")
+            : t("modal.wait")}
         confirmLabel={modalConfirmLabel}
         onCancel={() => {
             hapticTap();
@@ -1513,7 +1540,7 @@
         flex-shrink: 0;
     }
 
-    .tip-close:hover {
+    .tip-close:active {
         color: var(--text);
     }
 
