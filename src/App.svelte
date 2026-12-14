@@ -12,6 +12,7 @@
     RotateCcw,
     X,
     Sparkles,
+    AlertCircle,
   } from "lucide-svelte";
   import {
     createRoom,
@@ -37,7 +38,10 @@
     loadActiveSession,
     clearActiveSession,
   } from "./lib/services/sessionStorage.js";
-  import { enableWakeLock, disableWakeLock } from "./lib/services/wakeAndAudio.js";
+  import {
+    enableWakeLock,
+    disableWakeLock,
+  } from "./lib/services/wakeAndAudio.js";
   import {
     hapticTap,
     hapticSelect,
@@ -51,6 +55,7 @@
   import QrCode from "./lib/ui/QrCode.svelte";
   import ConfirmModal from "./lib/ui/ConfirmModal.svelte";
   import { DEFAULT_SETTINGS } from "./lib/game/constants.js";
+  import { getLang, toggleLang, t } from "./lib/i18n/i18n.svelte.js";
 
   const myId =
     localStorage.getItem("dg_id") ||
@@ -116,6 +121,31 @@
   let isLoading = $state(false);
   let copied = $state(false);
   let showLeaveConfirm = $state(false);
+  let startNotice = $state("");
+  let startNoticeTimer;
+
+  // Remember typed player/host name without auto-joining
+  $effect(() => {
+    const trimmed = playerNameInput.trim();
+    if (trimmed) {
+      try {
+        localStorage.setItem("dg_player_name", trimmed);
+      } catch {
+        // Ignore storage errors
+      }
+    }
+  });
+
+  $effect(() => {
+    const trimmed = hostNameInput.trim();
+    if (trimmed) {
+      try {
+        localStorage.setItem("dg_player_name", trimmed);
+      } catch {
+        // Ignore storage errors
+      }
+    }
+  });
 
   $effect(() => {
     loadSongCatalog().then((loaded) => {
@@ -130,7 +160,7 @@
     }
   });
 
-  // Keep screen awake while in a room (retry once on first gesture without firing on every scroll touch)
+  // Keep screen awake while in a room
   $effect(() => {
     if (!roomCode) {
       disableWakeLock();
@@ -166,9 +196,11 @@
   let isHostPlaying = $derived(
     role === "host" && Boolean(roomData?.players?.[myId]),
   );
+  let showFixedStartBar = $derived(
+    Boolean(roomCode && roomData && gameStatus === "lobby" && role === "host"),
+  );
 
   let settings = $derived(roomData?.meta?.settings ?? DEFAULT_SETTINGS);
-
   let matchingSongCount = $derived(filterSongs(settings, catalog).length);
 
   $effect(() => {
@@ -182,14 +214,14 @@
         const wasPlayer = role === "player";
         clearLocalSession();
         if (wasPlayer) {
-          errorMsg = "Host closed the room.";
+          errorMsg = t("error.hostClosed");
         }
         return;
       }
 
       if (role === "player" && (!data.players || !data.players[myId])) {
         clearLocalSession();
-        errorMsg = "You were removed from the room.";
+        errorMsg = t("error.removed");
         return;
       }
 
@@ -199,7 +231,6 @@
     return () => unsubscribe();
   });
 
-  // Only reacts to roomCode and role changes (not keystrokes in playerNameInput)
   $effect(() => {
     if (roomCode && role) {
       localStorage.setItem("dg_room", roomCode);
@@ -230,7 +261,7 @@
       roomCode = code;
       hapticConfirm();
     } catch (err) {
-      errorMsg = "Could not create room.";
+      errorMsg = t("error.createFailed");
       hapticError();
       console.error(err);
     } finally {
@@ -246,16 +277,15 @@
     const cleanName = playerNameInput.trim();
 
     if (cleanCode.length !== 4) {
-      errorMsg = "Enter a 4-letter room code.";
+      errorMsg = t("error.invalidCode");
       hapticError();
       return;
     }
     if (!cleanName) {
-      errorMsg = "Enter your name.";
+      errorMsg = t("error.enterName");
       hapticError();
       return;
     }
-
     isLoading = true;
     try {
       const joinedCode = await joinRoom(cleanCode, myId, cleanName);
@@ -265,7 +295,10 @@
       roomCode = joinedCode;
       hapticConfirm();
     } catch (err) {
-      errorMsg = err.message || "Could not join room.";
+      errorMsg =
+        err?.message === "Room not found!"
+          ? t("error.roomNotFound")
+          : t("error.joinFailed");
       hapticError();
     } finally {
       isLoading = false;
@@ -288,7 +321,6 @@
       myId,
       playerName: cleanName,
     });
-    hostNameInput = "";
     hapticConfirm();
   }
 
@@ -306,6 +338,18 @@
 
   async function handleStartGame() {
     if (!roomCode) return;
+
+    if (connectedPlayers.length === 0) {
+      hapticError();
+      startNotice = t("lobby.needPlayers");
+      clearTimeout(startNoticeTimer);
+      startNoticeTimer = setTimeout(() => {
+        startNotice = "";
+      }, 2600);
+      return;
+    }
+
+    startNotice = "";
     hapticConfirm();
     await startGame(roomCode);
   }
@@ -327,6 +371,8 @@
   function clearLocalSession() {
     stopAudio();
     disableWakeLock();
+    clearTimeout(startNoticeTimer);
+    startNotice = "";
     if (roomCode) {
       localStorage.removeItem(`dg_track_${roomCode}`);
       localStorage.removeItem(`dg_stats_${roomCode}`);
@@ -357,7 +403,7 @@
   }
 </script>
 
-<main class="container">
+<main class="container" class:has-fixed-bar={showFixedStartBar}>
   <header class="top-header">
     <div class="brand">
       <div class="brand-icon">
@@ -365,40 +411,58 @@
       </div>
       <h1>Drop<span>Guess</span></h1>
     </div>
-    {#if roomCode}
+
+    <div class="header-actions">
       <button
-        class="leave-pill"
+        type="button"
+        class="lang-btn"
         onclick={() => {
           hapticTap();
-          showLeaveConfirm = true;
+          toggleLang();
         }}
+        aria-label={t("app.switchLang")}
       >
-        <LogOut size={14} />
-        <span>{roomCode}</span>
+        {getLang().toUpperCase()}
       </button>
-    {/if}
+
+      {#if roomCode}
+        <button
+          class="leave-pill"
+          onclick={() => {
+            hapticTap();
+            showLeaveConfirm = true;
+          }}
+        >
+          <LogOut size={14} />
+          <span>{roomCode}</span>
+        </button>
+      {/if}
+    </div>
   </header>
 
   {#if !roomCode}
     <section class="card" in:fade={{ duration: 150 }}>
-      <h2>Join Room</h2>
+      <h2>{t("lobby.joinGame")}</h2>
       <form onsubmit={handleJoinRoom}>
         <input
           type="text"
-          placeholder="ROOM CODE"
+          placeholder={t("lobby.roomCode")}
           maxlength="4"
+          autocapitalize="characters"
+          autocomplete="off"
+          spellcheck="false"
           bind:value={joinCodeInput}
           class="code-input"
         />
         <input
           type="text"
-          placeholder="Your name"
+          placeholder={t("lobby.yourName")}
           maxlength="16"
           bind:this={playerNameEl}
           bind:value={playerNameInput}
         />
         <button type="submit" class="btn primary" disabled={isLoading}>
-          {isLoading ? "Joining..." : "Join"}
+          {isLoading ? "..." : t("lobby.joinGame")}
         </button>
       </form>
 
@@ -406,7 +470,7 @@
         <p class="error">{errorMsg}</p>
       {/if}
 
-      <div class="divider"><span>or</span></div>
+      <div class="divider"><span>{t("lobby.or")}</span></div>
 
       <button
         class="btn secondary"
@@ -414,7 +478,7 @@
         disabled={isLoading}
       >
         <Plus size={18} />
-        <span>Create Room (Host)</span>
+        <span>{t("lobby.hostGame")}</span>
       </button>
     </section>
   {:else if !roomData}
@@ -423,13 +487,13 @@
         <Disc3 size={34} />
       </div>
       <p class="loader-text">
-        Connecting to room <strong>{roomCode}</strong>...
+        {t("lobby.connecting")} <strong>{roomCode}</strong>...
       </p>
     </section>
   {:else if gameStatus === "lobby"}
     <section class="card" in:fade={{ duration: 150 }}>
       <div class="room-banner">
-        <span class="label">ROOM CODE</span>
+        <span class="label">{t("lobby.roomCode").toUpperCase()}</span>
         <button class="code-display" onclick={copyCode}>
           <span>{roomCode}</span>
           <span class="copy-icon">
@@ -440,17 +504,19 @@
             {/if}
           </span>
         </button>
-        <span class="hint">{copied ? "Copied" : "Tap code or scan QR"}</span>
+        <span class="hint">
+          {copied ? t("lobby.copied") : t("lobby.tapOrScan")}
+        </span>
         <QrCode {roomCode} size={136} />
       </div>
 
       <div class="players-section">
         <div class="section-title">
           <Users size={14} />
-          <h3>Players ({connectedPlayers.length})</h3>
+          <h3>{t("lobby.players")} ({connectedPlayers.length})</h3>
         </div>
         {#if connectedPlayers.length === 0}
-          <p class="empty">Waiting for players...</p>
+          <p class="empty">{t("lobby.waitingPlayers")}</p>
         {:else}
           <ul class="player-list">
             {#each connectedPlayers as player (player.id)}
@@ -462,14 +528,14 @@
                 <span class="dot"></span>
                 <span>{player.name}</span>
                 {#if player.id === myId}
-                  <span class="you-tag">You</span>
+                  <span class="you-tag">{t("game.you")}</span>
                 {:else if role === "host"}
                   <button
                     type="button"
                     class="kick-btn"
                     onclick={() => handleKickPlayer(player.id)}
-                    aria-label={`Remove ${player.name}`}
-                    title="Remove player"
+                    aria-label={`${t("lobby.removePlayer")}: ${player.name}`}
+                    title={t("lobby.removePlayer")}
                   >
                     <X size={13} />
                   </button>
@@ -491,26 +557,17 @@
           <form class="host-join" onsubmit={handleHostJoinAsPlayer}>
             <input
               type="text"
-              placeholder="Play as host (name)"
+              placeholder={t("lobby.yourName")}
               maxlength="16"
               bind:value={hostNameInput}
             />
             <button type="submit" class="btn secondary join-inline">
-              Join
+              {t("lobby.playAsPlayer")}
             </button>
           </form>
         {/if}
-
-        <button
-          class="btn primary"
-          onclick={handleStartGame}
-          disabled={connectedPlayers.length === 0}
-        >
-          <Play size={18} fill="currentColor" />
-          <span>Start Game</span>
-        </button>
       {:else}
-        <p class="waiting-msg">Waiting for host to start...</p>
+        <p class="waiting-msg">{t("lobby.waitingHost")}</p>
       {/if}
     </section>
   {:else if gameStatus === "playing"}
@@ -527,8 +584,10 @@
   {:else if gameStatus === "finished"}
     <section class="card" in:fade={{ duration: 180 }}>
       <div class="finish-header">
-        <h2>Final Results</h2>
-        <p class="muted">{settings.totalRounds} rounds played</p>
+        <h2>{t("finish.title")}</h2>
+        <p class="muted">
+          {t("finish.roundsPlayed", { count: settings.totalRounds })}
+        </p>
       </div>
 
       <div class="final-list">
@@ -547,7 +606,7 @@
                 </span>
                 <span class="final-player-text">{p.name}</span>
                 {#if isMe}
-                  <span class="you-tag">You</span>
+                  <span class="you-tag">{t("game.you")}</span>
                 {/if}
               </span>
               {#if badgeLabel}
@@ -557,7 +616,7 @@
                 </span>
               {/if}
             </div>
-            <strong class="final-pts">{p.score} pts</strong>
+            <strong class="final-pts">{p.score} {t("finish.pts")}</strong>
           </div>
         {/each}
       </div>
@@ -565,21 +624,51 @@
       {#if role === "host"}
         <button class="btn primary" onclick={handlePlayAgain}>
           <RotateCcw size={16} />
-          <span>Back to Lobby</span>
+          <span>{t("finish.backToLobby")}</span>
         </button>
       {:else}
-        <p class="waiting-msg">Waiting for host...</p>
+        <p class="waiting-msg">{t("lobby.waitingHost")}</p>
       {/if}
     </section>
   {/if}
+
+  {#if showFixedStartBar}
+    <div class="fixed-start-bar">
+      <div class="fixed-start-inner">
+        {#if startNotice}
+          <div
+            class="start-toast"
+            role="alert"
+            in:scale={{ duration: 150, start: 0.94 }}
+            out:fade={{ duration: 150 }}
+          >
+            <AlertCircle size={16} />
+            <span>{startNotice}</span>
+          </div>
+        {/if}
+
+        <button
+          type="button"
+          class="btn primary"
+          class:is-inactive={connectedPlayers.length === 0}
+          aria-disabled={connectedPlayers.length === 0}
+          onclick={handleStartGame}
+        >
+          <Play size={18} fill="currentColor" />
+          <span>{t("lobby.startGame")}</span>
+        </button>
+      </div>
+    </div>
+  {/if}
+
   <ConfirmModal
     open={showLeaveConfirm}
-    title={role === "host" ? "Close Room?" : "Leave Room?"}
+    title={role === "host" ? `${t("app.closeRoom")}?` : `${t("app.leave")}?`}
     message={role === "host"
-      ? "Closing the room will remove all players."
-      : "Are you sure you want to leave?"}
-    cancelLabel="Cancel"
-    confirmLabel={role === "host" ? "Close Room" : "Leave"}
+      ? t("app.closeRoomConfirm")
+      : t("app.leaveConfirm")}
+    cancelLabel={t("app.cancel")}
+    confirmLabel={role === "host" ? t("app.closeRoom") : t("app.leave")}
     confirmVariant="danger"
     onCancel={() => {
       hapticTap();
@@ -597,11 +686,39 @@
     padding: 1.25rem 1rem 3rem;
   }
 
+  .container.has-fixed-bar {
+    padding-bottom: 6.5rem;
+  }
+
   .top-header {
     display: flex;
     justify-content: space-between;
     align-items: center;
     margin-bottom: 1.25rem;
+  }
+
+  .header-actions {
+    display: flex;
+    align-items: center;
+    gap: 0.45rem;
+  }
+
+  .lang-btn {
+    padding: 0.38rem 0.65rem;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    background: var(--surface-2);
+    color: var(--text);
+    font-size: 0.74rem;
+    font-weight: 800;
+    letter-spacing: 0.04em;
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  .lang-btn:active {
+    border-color: rgba(56, 189, 248, 0.5);
+    color: var(--accent);
   }
 
   .brand {
@@ -638,45 +755,39 @@
   }
 
   .leave-pill {
-    background: var(--surface);
-    color: #f87171;
-    border: 1px solid rgba(239, 68, 68, 0.25);
-    padding: 0.45rem 0.85rem;
-    border-radius: 999px;
-    font-size: 0.82rem;
-    font-weight: 600;
-    cursor: pointer;
     display: inline-flex;
     align-items: center;
     gap: 0.4rem;
-    transition: background-color 0.15s ease;
-  }
-
-  .leave-pill:hover {
-    background: rgba(239, 68, 68, 0.12);
-  }
-
-  h2,
-  h3 {
-    margin: 0;
+    padding: 0.42rem 0.78rem;
+    border-radius: 999px;
+    border: 1px solid rgba(239, 68, 68, 0.42);
+    background: rgba(239, 68, 68, 0.14);
+    color: #f87171;
+    font-size: 0.8rem;
     font-weight: 700;
+    letter-spacing: 0.06em;
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+    transition:
+      background-color 0.15s ease,
+      border-color 0.15s ease,
+      transform 0.1s ease;
+  }
+
+  .leave-pill:active,
+  .leave-pill:hover {
+    background: rgba(239, 68, 68, 0.24);
+    border-color: rgba(239, 68, 68, 0.65);
+  }
+
+  .leave-pill:active {
+    transform: scale(0.96);
   }
 
   h2 {
-    font-size: 1.15rem;
-  }
-
-  .section-title {
-    display: flex;
-    align-items: center;
-    gap: 0.45rem;
-    color: var(--muted);
-  }
-
-  .section-title h3 {
-    font-size: 0.78rem;
-    text-transform: uppercase;
-    letter-spacing: 0.08em;
+    margin: 0;
+    font-size: 1.2rem;
+    text-align: center;
   }
 
   form {
@@ -685,32 +796,32 @@
     gap: 0.75rem;
   }
 
-  .host-join {
-    flex-direction: row;
-    gap: 0.5rem;
-  }
-
-  .host-join input {
-    flex: 1;
-    min-width: 0;
-  }
-
-  .join-inline {
-    width: auto;
-    padding: 0 1.25rem;
-  }
-
-  .host-play-stack {
-    display: flex;
-    flex-direction: column;
-    gap: 1rem;
-  }
-
   .code-input {
-    text-transform: uppercase;
-    letter-spacing: 0.3em;
-    font-weight: 800;
+    font-family: var(--font-display);
     text-align: center;
+    text-transform: uppercase;
+    font-size: 1.45rem !important;
+    font-weight: 700;
+    letter-spacing: 0.32em;
+    text-indent: 0.32em;
+    min-height: 52px;
+    border-color: rgba(56, 189, 248, 0.28);
+  }
+
+  .code-input::placeholder {
+    font-family: var(--font-sans);
+    font-size: 0.92rem;
+    font-weight: 600;
+    letter-spacing: 0.08em;
+    text-indent: 0.08em;
+    text-transform: uppercase;
+    color: var(--muted);
+    opacity: 0.8;
+  }
+
+  .code-input:focus {
+    border-color: rgba(56, 189, 248, 0.7);
+    box-shadow: 0 0 0 3px rgba(56, 189, 248, 0.14);
   }
 
   .divider {
@@ -729,303 +840,34 @@
     background: var(--border);
   }
 
-  .room-banner {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: 0.5rem;
-    padding-bottom: 1.1rem;
-    border-bottom: 1px solid var(--border);
-  }
-
-  .label {
-    font-size: 0.72rem;
-    letter-spacing: 0.15em;
-    color: var(--muted);
-    font-weight: 600;
-  }
-
-  .code-display {
-    background: rgba(7, 11, 20, 0.7);
-    color: var(--accent);
-    border: 1px solid rgba(56, 189, 248, 0.4);
-    border-radius: 14px;
-    padding: 0.65rem 1.4rem;
-    font-size: 2rem;
-    font-weight: 800;
-    letter-spacing: 0.22em;
-    cursor: pointer;
-    display: inline-flex;
-    align-items: center;
-    gap: 0.6rem;
-    transition:
-      transform 0.12s ease,
-      border-color 0.15s ease;
-  }
-
-  .code-display:active {
-    transform: scale(0.97);
-  }
-
-  .copy-icon {
-    display: flex;
-    opacity: 0.75;
-    letter-spacing: 0;
-  }
-
-  .hint {
-    font-size: 0.78rem;
-    color: var(--muted);
-  }
-
-  .players-section {
-    display: flex;
-    flex-direction: column;
-    gap: 0.75rem;
-  }
-
-  .player-list {
-    list-style: none;
-    padding: 0;
-    margin: 0;
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.5rem;
-  }
-
-  .player-chip {
-    background: var(--surface-2);
-    border: 1px solid var(--border);
-    padding: 0.45rem 0.75rem 0.45rem 0.85rem;
-    border-radius: 999px;
-    font-size: 0.9rem;
-    font-weight: 600;
-    display: inline-flex;
-    align-items: center;
-    gap: 0.45rem;
-  }
-
-  .dot {
-    width: 7px;
-    height: 7px;
-    border-radius: 50%;
-    background: var(--success);
-  }
-
-  .player-chip.is-me {
-    border-color: rgba(56, 189, 248, 0.55);
-    background: rgba(56, 189, 248, 0.15);
-  }
-
-  .you-tag {
-    display: inline-flex;
-    align-items: center;
-    padding: 0.12rem 0.48rem;
-    border-radius: 999px;
-    background: rgba(56, 189, 248, 0.22);
-    border: 1px solid rgba(56, 189, 248, 0.45);
-    color: var(--accent);
-    font-size: 0.66rem;
-    font-weight: 800;
-    letter-spacing: 0.03em;
-    text-transform: uppercase;
-    flex-shrink: 0;
-  }
-
-  .kick-btn {
-    border: none;
-    background: rgba(239, 68, 68, 0.14);
-    color: #f87171;
-    width: 20px;
-    height: 20px;
-    border-radius: 999px;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    padding: 0;
-    cursor: pointer;
-    margin-left: 0.1rem;
-  }
-
-  .kick-btn:hover {
-    background: rgba(239, 68, 68, 0.28);
-  }
-
-  .finish-header {
-    text-align: center;
-  }
-
-  .finish-header .muted {
-    margin: 0.25rem 0 0;
-    color: var(--muted);
-    font-size: 0.88rem;
-  }
-
-  .final-list {
-    display: flex;
-    flex-direction: column;
-    gap: 0.55rem;
-  }
-
-  .final-row {
-    contain: layout style;
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    gap: 0.75rem;
-    background: rgba(7, 11, 20, 0.65);
-    border: 1px solid var(--border);
-    padding: 0.85rem 1rem;
-    border-radius: 13px;
-    font-size: 0.95rem;
-  }
-
-  .final-left {
-    display: flex;
-    flex-direction: column;
-    gap: 0.25rem;
-    min-width: 0;
-  }
-
-  .highlight-badge {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.3rem;
-    align-self: flex-start;
-    margin-left: 1.85rem;
-    padding: 0.16rem 0.55rem;
-    border-radius: 999px;
-    background: rgba(56, 189, 248, 0.12);
-    border: 1px solid rgba(56, 189, 248, 0.28);
-    color: var(--accent);
-    font-size: 0.72rem;
-    font-weight: 600;
-  }
-
-  .final-row.rank-1 {
-    border-color: rgba(250, 204, 21, 0.42);
-    background: rgba(250, 204, 21, 0.08);
-  }
-
-  .final-row.rank-1 .final-rank {
-    color: #facc15;
-  }
-
-  .final-row.is-me {
-    background: linear-gradient(
-      90deg,
-      rgba(56, 189, 248, 0.2),
-      rgba(56, 189, 248, 0.09)
-    );
-    border: 1.5px solid rgba(56, 189, 248, 0.8);
-  }
-
-  .final-row.is-me .final-player-text {
-    color: #ffffff;
-    font-weight: 800;
-  }
-
-  .final-name {
-    display: flex;
-    align-items: center;
-    gap: 0.5rem;
-    font-weight: 600;
-    min-width: 0;
-  }
-
-  .final-player-text {
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-
-  .final-rank {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    min-width: 24px;
-    color: var(--muted);
-    font-size: 0.84rem;
-    font-weight: 700;
-    flex-shrink: 0;
-  }
-
-  .final-pts {
-    color: var(--accent);
-    flex-shrink: 0;
-  }
-
-  .waiting-msg,
-  .empty {
-    color: var(--muted);
-    font-size: 0.9rem;
-    margin: 0;
-    text-align: center;
-  }
-
   .error {
+    margin: 0;
     color: #f87171;
-    margin: 0;
-    font-size: 0.88rem;
+    font-size: 0.85rem;
     text-align: center;
-  }
-
-  .modal-backdrop {
-    position: fixed;
-    inset: 0;
-    width: 100vw;
-    height: 100dvh;
-    background: rgba(4, 7, 14, 0.8);
-    backdrop-filter: blur(6px);
-    -webkit-backdrop-filter: blur(6px);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    padding: 1rem;
-    z-index: 9999;
-    overflow-y: auto;
-  }
-
-  .modal {
-    background: var(--surface-solid);
-    border: 1px solid var(--border-top);
-    border-radius: var(--radius);
-    padding: 1.5rem;
-    max-width: 340px;
-    width: 100%;
-    margin: auto;
-    display: flex;
-    flex-direction: column;
-    gap: 0.75rem;
-    text-align: center;
-    box-shadow: 0 24px 48px rgba(0, 0, 0, 0.6);
-  }
-
-  .modal p {
-    margin: 0;
-    color: var(--muted);
-    font-size: 0.92rem;
-  }
-
-  .modal-actions {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 0.75rem;
-    margin-top: 0.5rem;
+    font-weight: 600;
   }
 
   .loader-card {
     align-items: center;
     justify-content: center;
-    padding: 3rem 1.5rem;
-    gap: 1rem;
-    text-align: center;
+    padding: 2.5rem 1.25rem;
+    gap: 0.85rem;
   }
 
   .spinner {
     color: var(--accent);
     display: flex;
-    animation: spin 1.1s linear infinite;
+    animation: spin 1s linear infinite;
+  }
+
+  @keyframes spin {
+    from {
+      transform: rotate(0deg);
+    }
+    to {
+      transform: rotate(360deg);
+    }
   }
 
   .loader-text {
@@ -1039,12 +881,284 @@
     letter-spacing: 0.08em;
   }
 
-  @keyframes spin {
-    from {
-      transform: rotate(0deg);
-    }
-    to {
-      transform: rotate(360deg);
-    }
+  .room-banner {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 0.45rem;
+    text-align: center;
+  }
+
+  .room-banner .label {
+    font-size: 0.72rem;
+    font-weight: 700;
+    letter-spacing: 0.12em;
+    color: var(--muted);
+  }
+
+  .code-display {
+    font-family: var(--font-display);
+    display: inline-flex;
+    align-items: center;
+    gap: 0.65rem;
+    padding: 0.5rem 1.15rem;
+    border-radius: 14px;
+    border: 1px solid rgba(56, 189, 248, 0.35);
+    background: rgba(56, 189, 248, 0.1);
+    color: var(--accent);
+    font-size: 2rem;
+    font-weight: 800;
+    letter-spacing: 0.22em;
+    cursor: pointer;
+  }
+
+  .copy-icon {
+    display: inline-flex;
+    opacity: 0.85;
+  }
+
+  .hint {
+    font-size: 0.76rem;
+    color: var(--muted);
+    margin-bottom: 0.35rem;
+  }
+
+  .players-section {
+    display: flex;
+    flex-direction: column;
+    gap: 0.6rem;
+  }
+
+  .section-title {
+    display: flex;
+    align-items: center;
+    gap: 0.45rem;
+    color: var(--muted);
+  }
+
+  .section-title h3 {
+    margin: 0;
+    font-size: 0.76rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+  }
+
+  .empty,
+  .waiting-msg {
+    margin: 0;
+    color: var(--muted);
+    font-size: 0.88rem;
+    text-align: center;
+  }
+
+  .player-list {
+    list-style: none;
+    padding: 0;
+    margin: 0;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.45rem;
+  }
+
+  .player-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.45rem;
+    padding: 0.4rem 0.75rem;
+    border-radius: 999px;
+    background: rgba(7, 11, 20, 0.72);
+    border: 1px solid var(--border);
+    font-size: 0.86rem;
+    font-weight: 600;
+  }
+
+  .player-chip.is-me {
+    border-color: rgba(56, 189, 248, 0.6);
+    background: rgba(56, 189, 248, 0.14);
+  }
+
+  .dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: #4ade80;
+  }
+
+  .you-tag {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.1rem 0.45rem;
+    border-radius: 999px;
+    background: rgba(56, 189, 248, 0.22);
+    border: 1px solid rgba(56, 189, 248, 0.45);
+    color: var(--accent);
+    font-size: 0.65rem;
+    font-weight: 800;
+    text-transform: uppercase;
+  }
+
+  .kick-btn {
+    border: none;
+    background: transparent;
+    color: var(--muted);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0.1rem;
+    cursor: pointer;
+  }
+
+  .kick-btn:active {
+    color: #f87171;
+  }
+
+  .host-join {
+    flex-direction: row;
+    gap: 0.5rem;
+  }
+
+  .join-inline {
+    width: auto;
+    white-space: nowrap;
+    padding: 0 1rem;
+  }
+
+  .host-play-stack {
+    display: flex;
+    flex-direction: column;
+    gap: 1rem;
+  }
+
+  .fixed-start-bar {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 40;
+    padding: 0.75rem 1rem max(0.85rem, env(safe-area-inset-bottom));
+    pointer-events: none;
+  }
+
+  .fixed-start-inner {
+    width: 100%;
+    max-width: 320px;
+    margin: 0 auto;
+    pointer-events: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 0.55rem;
+  }
+
+  .fixed-start-inner .btn {
+    box-shadow: 0 10px 24px rgba(0, 0, 0, 0.55);
+  }
+
+  .fixed-start-inner .btn.is-inactive {
+    background: #1e293b;
+    color: #94a3b8;
+    border-color: rgba(148, 163, 184, 0.35);
+    box-shadow: 0 8px 20px rgba(0, 0, 0, 0.65);
+  }
+
+  .start-toast {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.45rem;
+    padding: 0.55rem 0.85rem;
+    border-radius: 12px;
+    background: rgba(15, 23, 42, 0.96);
+    border: 1px solid rgba(239, 68, 68, 0.5);
+    color: #fca5a5;
+    font-size: 0.82rem;
+    font-weight: 700;
+    text-align: center;
+    box-shadow: 0 10px 24px rgba(0, 0, 0, 0.6);
+  }
+
+  .finish-header {
+    text-align: center;
+  }
+
+  .finish-header .muted {
+    margin: 0.25rem 0 0;
+    color: var(--muted);
+    font-size: 0.86rem;
+  }
+
+  .final-list {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+  }
+
+  .final-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 0.6rem;
+    padding: 0.75rem 0.95rem;
+    border-radius: 12px;
+    background: rgba(7, 11, 20, 0.65);
+    border: 1px solid var(--border);
+  }
+
+  .final-row.rank-1 {
+    border-color: rgba(250, 204, 21, 0.4);
+    background: rgba(250, 204, 21, 0.08);
+  }
+
+  .final-row.rank-1 .final-rank {
+    color: #facc15;
+  }
+
+  .final-row.is-me {
+    border: 1.5px solid rgba(56, 189, 248, 0.75);
+  }
+
+  .final-left {
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+    min-width: 0;
+  }
+
+  .final-name {
+    display: flex;
+    align-items: center;
+    gap: 0.45rem;
+    font-weight: 700;
+  }
+
+  .final-rank {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 24px;
+    color: var(--muted);
+    font-size: 0.84rem;
+  }
+
+  .highlight-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.3rem;
+    align-self: flex-start;
+    margin-left: 1.85rem;
+    padding: 0.16rem 0.55rem;
+    border-radius: 999px;
+    background: rgba(56, 189, 248, 0.14);
+    border: 1px solid rgba(56, 189, 248, 0.3);
+    color: var(--accent);
+    font-size: 0.72rem;
+    font-weight: 700;
+  }
+
+  .final-pts {
+    font-family: var(--font-display);
+    color: var(--accent);
+    font-size: 0.95rem;
+    flex-shrink: 0;
   }
 </style>

@@ -279,8 +279,9 @@ export function scoreBluffRound({ players, votes, options }) {
         }
 
         const votedOpt = options.find((o) => o.id === votedOptionId);
+        const nextStreak = outcome === "correct" ? (p.streak ?? 0) + 1 : 0;
 
-        updatedPlayers[p.id] = { score: p.score + earned };
+        updatedPlayers[p.id] = { score: p.score + earned, streak: nextStreak };
         updatedGuesses[p.id] = {
             status: outcome,
             outcome,
@@ -309,7 +310,10 @@ export function scoreYearGuessRound({
     if (isTurnBased && activePlayerId) {
         for (const p of players) {
             if (p.id !== activePlayerId) {
-                updatedPlayers[p.id] = { score: p.score };
+                updatedPlayers[p.id] = {
+                    score: p.score,
+                    streak: p.streak ?? 0,
+                };
                 continue;
             }
 
@@ -330,8 +334,12 @@ export function scoreYearGuessRound({
 
                 const outcome =
                     diff === 0 ? "correct" : earned > 0 ? "partial" : "wrong";
+                const nextStreak = earned > 0 ? (p.streak ?? 0) + 1 : 0;
 
-                updatedPlayers[p.id] = { score: p.score + earned };
+                updatedPlayers[p.id] = {
+                    score: p.score + earned,
+                    streak: nextStreak,
+                };
                 updatedGuesses[p.id] = {
                     status: outcome,
                     outcome,
@@ -341,14 +349,14 @@ export function scoreYearGuessRound({
                     yearRank: 1,
                 };
             } else if (g?.status === "skipped") {
-                updatedPlayers[p.id] = { score: p.score };
+                updatedPlayers[p.id] = { score: p.score, streak: 0 };
                 updatedGuesses[p.id] = {
                     status: "skipped",
                     outcome: "skipped",
                     pointsEarned: 0,
                 };
             } else {
-                updatedPlayers[p.id] = { score: p.score };
+                updatedPlayers[p.id] = { score: p.score, streak: 0 };
                 updatedGuesses[p.id] = {
                     status: "timeout",
                     outcome: "timeout",
@@ -405,7 +413,12 @@ export function scoreYearGuessRound({
         if (result) {
             const outcome =
                 result.diff === 0 || result.rank === 1 ? "correct" : "partial";
-            updatedPlayers[p.id] = { score: p.score + result.earned };
+            const nextStreak =
+                outcome === "correct" ? (p.streak ?? 0) + 1 : 0;
+            updatedPlayers[p.id] = {
+                score: p.score + result.earned,
+                streak: nextStreak,
+            };
             updatedGuesses[p.id] = {
                 status: outcome,
                 outcome,
@@ -415,14 +428,14 @@ export function scoreYearGuessRound({
                 yearRank: result.rank,
             };
         } else if (g?.status === "skipped") {
-            updatedPlayers[p.id] = { score: p.score };
+            updatedPlayers[p.id] = { score: p.score, streak: 0 };
             updatedGuesses[p.id] = {
                 status: "skipped",
                 outcome: "skipped",
                 pointsEarned: 0,
             };
         } else {
-            updatedPlayers[p.id] = { score: p.score };
+            updatedPlayers[p.id] = { score: p.score, streak: 0 };
             updatedGuesses[p.id] = {
                 status: "timeout",
                 outcome: "timeout",
@@ -451,7 +464,7 @@ export function scoreStandardRound({
 
     for (const p of players) {
         if (isTurnBased && activePlayerId && p.id !== activePlayerId) {
-            updatedPlayers[p.id] = { score: p.score };
+            updatedPlayers[p.id] = { score: p.score, streak: p.streak ?? 0 };
             continue;
         }
 
@@ -497,7 +510,9 @@ export function scoreStandardRound({
             outcome = "wrong";
         }
 
-        updatedPlayers[p.id] = { score: p.score + earned };
+        const nextStreak = outcome === "correct" ? (p.streak ?? 0) + 1 : 0;
+
+        updatedPlayers[p.id] = { score: p.score + earned, streak: nextStreak };
         updatedGuesses[p.id] = {
             status: outcome,
             outcome,

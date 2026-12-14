@@ -1,4 +1,5 @@
 <script>
+    import { t } from "../i18n/i18n.svelte.js";
     import QRCode from "qrcode";
     import { Copy, Check } from "lucide-svelte";
     import { hapticConfirm } from "../services/haptics.js";
@@ -62,10 +63,10 @@
         <button type="button" class="copy-btn" onclick={copyJoinLink}>
             {#if copied}
                 <Check size={14} />
-                <span>Copied</span>
+                <span>{t("lobby.copied")}</span>
             {:else}
                 <Copy size={14} />
-                <span>Copy link</span>
+                <span>{t("lobby.copyLink")}</span>
             {/if}
         </button>
     </div>

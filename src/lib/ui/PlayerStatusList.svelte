@@ -6,10 +6,12 @@
         XCircle,
         MinusCircle,
         AlertCircle,
+        Flame,
     } from "lucide-svelte";
+    import { t } from "../i18n/i18n.svelte.js";
 
     let {
-        title = "Players",
+        title = "",
         mode = "guessing", // 'guessing' | 'bluffing' | 'voting'
         players = [],
         guesses = {},
@@ -28,7 +30,7 @@
     class:top-border={topBorder}
     class:mobile-hidden={mobileHidden}
 >
-    <h3>{title}</h3>
+    <h3>{title || t("game.players")}</h3>
     {#each players as p (p.id)}
         {@const g = guesses[p.id]}
         {@const v = votes[p.id]}
@@ -42,8 +44,14 @@
         >
             <span class="name">
                 <span class="player-name-text">{p.name}</span>
+                {#if (p.streak ?? 0) >= 2}
+                    <span class="streak-badge" title="Streak">
+                        <Flame size={11} />
+                        <span>{p.streak}x</span>
+                    </span>
+                {/if}
                 {#if isMe}
-                    <span class="you-tag">You</span>
+                    <span class="you-tag">{t("game.you")}</span>
                 {/if}
                 {#if showScore}
                     <small>{p.score}p</small>
@@ -54,7 +62,7 @@
                 <span class="pill {v?.optionId ? 'correct' : 'thinking'}">
                     {#if v?.optionId}
                         <CheckCircle2 size={13} />
-                        <span>Voted</span>
+                        <span>{t("game.voted")}</span>
                     {:else}
                         <span>...</span>
                     {/if}
@@ -63,13 +71,13 @@
                 <span class="pill {g?.status ?? 'thinking'}">
                     {#if g?.status === "bluff_locked"}
                         <Lock size={13} />
-                        <span>Ready</span>
+                        <span>{t("game.ready")}</span>
                     {:else if g?.status === "too_real" || g?.status === "duplicate_bluff"}
                         <AlertCircle size={13} />
                         <span>Retrying</span>
                     {:else if g?.status === "skipped"}
                         <MinusCircle size={13} />
-                        <span>Skip</span>
+                        <span>{t("game.skip")}</span>
                     {:else}
                         <span>...</span>
                     {/if}
@@ -83,20 +91,20 @@
                         </span>
                     {:else if g?.status === "locked"}
                         <Lock size={13} />
-                        <span>Locked</span>
+                        <span>{t("game.locked")}</span>
                     {:else if g?.status === "wrong" || g?.status === "wrong_locked"}
                         <XCircle size={13} />
-                        <span>Wrong</span>
+                        <span>{t("game.wrong")}</span>
                     {:else if g?.status === "skipped"}
                         <MinusCircle size={13} />
-                        <span>Skip</span>
+                        <span>{t("game.skip")}</span>
                     {:else}
                         <span>...</span>
                     {/if}
                 </span>
             {:else}
                 <span class="pill thinking">
-                    <span>Waiting</span>
+                    <span>{t("game.waiting")}</span>
                 </span>
             {/if}
         </div>
@@ -162,7 +170,7 @@
     .name {
         display: inline-flex;
         align-items: center;
-        gap: 0.45rem;
+        gap: 0.4rem;
         font-weight: 600;
         min-width: 0;
     }
@@ -176,6 +184,20 @@
     .name small {
         color: var(--muted);
         font-weight: 500;
+    }
+
+    .streak-badge {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.15rem;
+        padding: 0.12rem 0.42rem;
+        border-radius: 999px;
+        background: rgba(251, 146, 60, 0.2);
+        border: 1px solid rgba(251, 146, 60, 0.45);
+        color: #fb923c;
+        font-size: 0.68rem;
+        font-weight: 800;
+        flex-shrink: 0;
     }
 
     .you-tag {

@@ -24,68 +24,24 @@
         GENRE_OPTIONS,
     } from "../game/songCatalog.js";
     import { hapticTap } from "../services/haptics.js";
+    import { t } from "../i18n/i18n.svelte.js";
 
     const CHOICE_COUNTS = [4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16];
     const CLIP_DURATIONS = [8, 15, 30];
 
     const GAME_MODES = [
-        {
-            id: "classic",
-            title: "Classic",
-            tag: "1s–30s",
-            description:
-                "Clips get longer each step — faster guesses score more",
-            icon: Clock,
-        },
-        {
-            id: "race",
-            title: "Speed Race",
-            tag: "30s Sprint",
-            description: "Full clip plays — race everyone to answer first",
-            icon: Zap,
-        },
-        {
-            id: "multipleChoice",
-            title: "Multiple Choice",
-            tag: "Party Easy",
-            description:
-                "Pick from 4–16 song buttons — step-by-step or full 30s",
-            icon: ListChecks,
-        },
-        {
-            id: "bluff",
-            title: "Music Bluff",
-            tag: "Fibbage-Style",
-            description:
-                "Submit a fake song to fool friends, then spot the real one",
-            icon: EyeOff,
-        },
-        {
-            id: "reverse",
-            title: "Reverse Audio",
-            tag: "30s Backwards",
-            description:
-                "Full 30s plays backwards — multiple choice or search race",
-            icon: Rewind,
-        },
-        {
-            id: "lowpass",
-            title: "Nightclub Bathroom",
-            tag: "Low-Pass",
-            description:
-                "Muffled through a club wall — each step clears the sound",
-            icon: Volume1,
-        },
-        {
-            id: "yearGuess",
-            title: "Release Year",
-            tag: "Year Guess",
-            description: "Guess when the song came out — closest scores most",
-            icon: Calendar,
-        },
+        { id: "classic", icon: Clock },
+        { id: "race", icon: Zap },
+        { id: "multipleChoice", icon: ListChecks },
+        { id: "bluff", icon: EyeOff },
+        { id: "reverse", icon: Rewind },
+        { id: "lowpass", icon: Volume1 },
+        { id: "yearGuess", icon: Calendar },
     ];
 
     let { settings, matchingSongCount = 0, onApplySetting } = $props();
+
+    let activeTab = $state("mode"); // 'mode' | 'rules' | 'songs'
 
     let gameMode = $derived(settings?.gameMode ?? "classic");
     let choiceCount = $derived(settings?.choiceCount ?? 4);
@@ -116,6 +72,11 @@
         onApplySetting(partial);
     }
 
+    function setTab(tab) {
+        hapticTap();
+        activeTab = tab;
+    }
+
     function toggleFilter(key, id) {
         const current = settings?.[key] ?? [];
         const exists = current.includes(id);
@@ -138,140 +99,114 @@
     <div class="panel-header">
         <div class="section-title">
             <SlidersHorizontal size={14} />
-            <h3>Game Settings</h3>
+            <h3>{t("settings.title")}</h3>
         </div>
         <span
             class="pool-pill"
             class:low-pool={matchingSongCount < totalRounds}
         >
             <Music size={12} />
-            <span>{matchingSongCount} songs</span>
+            <span>
+                {t("settings.songsCount", { count: matchingSongCount })}
+            </span>
         </span>
     </div>
 
-    <!-- 1. Game Mode Cards -->
-    <div class="settings-block">
-        <span class="block-label">Game Mode</span>
-        <div class="mode-list">
+    <!-- Compact Summary Strip -->
+    <div class="summary-strip">
+        <span>{t(`mode.${gameMode}.title`)}</span>
+        <span>•</span>
+        <span>{totalRounds} {t("settings.rounds")}</span>
+        <span>•</span>
+        <span>
+            {remoteAudio ? t("settings.allDevices") : t("settings.hostOnly")}
+        </span>
+    </div>
+
+    <!-- 3-Tab Navigation -->
+    <div class="segmented three-col tab-bar">
+        <button
+            type="button"
+            class="seg-btn"
+            class:selected={activeTab === "mode"}
+            onclick={() => setTab("mode")}
+        >
+            {t("settings.tabMode")}
+        </button>
+        <button
+            type="button"
+            class="seg-btn"
+            class:selected={activeTab === "rules"}
+            onclick={() => setTab("rules")}
+        >
+            {t("settings.tabRules")}
+        </button>
+        <button
+            type="button"
+            class="seg-btn"
+            class:selected={activeTab === "songs"}
+            onclick={() => setTab("songs")}
+        >
+            {t("settings.tabSongs")}
+        </button>
+    </div>
+
+    {#if activeTab === "mode"}
+        <!-- Compact 2-Column Mode Grid -->
+        <div class="mode-grid">
             {#each GAME_MODES as mode (mode.id)}
                 {@const Icon = mode.icon}
                 {@const active = gameMode === mode.id}
                 <button
                     type="button"
-                    class="mode-card"
+                    class="mode-tile"
                     class:selected={active}
                     onclick={() => applyWithHaptic({ gameMode: mode.id })}
                 >
                     <div class="mode-icon">
-                        <Icon size={17} />
+                        <Icon size={16} />
                     </div>
-                    <div class="mode-copy">
-                        <div class="mode-top">
-                            <strong>{mode.title}</strong>
-                            <span class="mode-tag">{mode.tag}</span>
-                        </div>
-                        <p>{mode.description}</p>
+                    <div class="mode-tile-text">
+                        <strong>{t(`mode.${mode.id}.title`)}</strong>
+                        <span class="mode-tag">{t(`mode.${mode.id}.tag`)}</span>
                     </div>
                 </button>
             {/each}
         </div>
-    </div>
 
-    <!-- 2. Mode-Specific Rules -->
-    <div class="mode-rules-box">
-        {#if gameMode === "multipleChoice"}
-            <div class="sub-group">
-                <div class="label-row">
-                    <span class="block-label">Clip Playback</span>
-                    <span class="sub-hint">
-                        {choicePlayStyle === "full30"
-                            ? "Full 30s ranked race"
-                            : "Step-by-step (1s–30s)"}
-                    </span>
-                </div>
-                <div class="segmented two-col">
-                    <button
-                        type="button"
-                        class="seg-btn"
-                        class:selected={choicePlayStyle === "steps"}
-                        onclick={() =>
-                            applyWithHaptic({ choicePlayStyle: "steps" })}
-                    >
-                        Steps (1s–30s)
-                    </button>
-                    <button
-                        type="button"
-                        class="seg-btn"
-                        class:selected={choicePlayStyle === "full30"}
-                        onclick={() =>
-                            applyWithHaptic({ choicePlayStyle: "full30" })}
-                    >
-                        Full 30s
-                    </button>
-                </div>
-            </div>
+        <p class="mode-desc-banner">{t(`mode.${gameMode}.desc`)}</p>
 
-            <div class="sub-group">
-                <div class="label-row">
-                    <span class="block-label">Song Options per Round</span>
-                    <span class="sub-hint">
-                        1 right + {choiceCount - 1} decoys
+        <!-- Contextual Mode Rules -->
+        <div class="mode-rules-box">
+            {#if gameMode === "multipleChoice"}
+                <div class="sub-group">
+                    <span class="block-label">
+                        {t("settings.clipPlayback")}
                     </span>
-                </div>
-                <div class="segmented choice-grid">
-                    {#each CHOICE_COUNTS as count}
+                    <div class="segmented two-col">
                         <button
                             type="button"
                             class="seg-btn"
-                            class:selected={choiceCount === count}
+                            class:selected={choicePlayStyle === "steps"}
                             onclick={() =>
-                                applyWithHaptic({ choiceCount: count })}
+                                applyWithHaptic({ choicePlayStyle: "steps" })}
                         >
-                            {count}
+                            {t("settings.steps")}
                         </button>
-                    {/each}
-                </div>
-            </div>
-        {:else if gameMode === "reverse"}
-            <div class="sub-group">
-                <div class="label-row">
-                    <span class="block-label">Answer Style</span>
-                    <span class="sub-hint">
-                        {reverseInput === "choices"
-                            ? "Pick from song buttons"
-                            : "Type & search song"}
-                    </span>
-                </div>
-                <div class="segmented two-col">
-                    <button
-                        type="button"
-                        class="seg-btn"
-                        class:selected={reverseInput === "choices"}
-                        onclick={() =>
-                            applyWithHaptic({ reverseInput: "choices" })}
-                    >
-                        Multiple Choice
-                    </button>
-                    <button
-                        type="button"
-                        class="seg-btn"
-                        class:selected={reverseInput === "search"}
-                        onclick={() =>
-                            applyWithHaptic({ reverseInput: "search" })}
-                    >
-                        Search / Type
-                    </button>
-                </div>
-            </div>
-
-            {#if reverseInput === "choices"}
-                <div class="sub-group">
-                    <div class="label-row">
-                        <span class="block-label">Song Options per Round</span>
-                        <span class="sub-hint">
-                            1 right + {choiceCount - 1} decoys
-                        </span>
+                        <button
+                            type="button"
+                            class="seg-btn"
+                            class:selected={choicePlayStyle === "full30"}
+                            onclick={() =>
+                                applyWithHaptic({ choicePlayStyle: "full30" })}
+                        >
+                            {t("settings.full30")}
+                        </button>
                     </div>
+                </div>
+
+                <div class="sub-group">
+                    <span class="block-label">{t("settings.songOptions")}</span>
                     <div class="segmented choice-grid">
                         {#each CHOICE_COUNTS as count}
                             <button
@@ -286,20 +221,153 @@
                         {/each}
                     </div>
                 </div>
-            {:else}
+            {:else if gameMode === "reverse"}
                 <div class="sub-group">
-                    <div class="label-row">
-                        <span class="block-label">Accepted Answer</span>
-                        <span class="sub-hint">
-                            {#if matchRule === "exact"}
-                                Title + Artist
-                            {:else if matchRule === "song"}
-                                Title only
-                            {:else}
-                                Artist only
-                            {/if}
-                        </span>
+                    <span class="block-label">{t("settings.answerStyle")}</span>
+                    <div class="segmented two-col">
+                        <button
+                            type="button"
+                            class="seg-btn"
+                            class:selected={reverseInput === "choices"}
+                            onclick={() =>
+                                applyWithHaptic({ reverseInput: "choices" })}
+                        >
+                            {t("settings.multipleChoice")}
+                        </button>
+                        <button
+                            type="button"
+                            class="seg-btn"
+                            class:selected={reverseInput === "search"}
+                            onclick={() =>
+                                applyWithHaptic({ reverseInput: "search" })}
+                        >
+                            {t("settings.searchType")}
+                        </button>
                     </div>
+                </div>
+
+                {#if reverseInput === "choices"}
+                    <div class="sub-group">
+                        <span class="block-label">
+                            {t("settings.songOptions")}
+                        </span>
+                        <div class="segmented choice-grid">
+                            {#each CHOICE_COUNTS as count}
+                                <button
+                                    type="button"
+                                    class="seg-btn"
+                                    class:selected={choiceCount === count}
+                                    onclick={() =>
+                                        applyWithHaptic({ choiceCount: count })}
+                                >
+                                    {count}
+                                </button>
+                            {/each}
+                        </div>
+                    </div>
+                {:else}
+                    <div class="sub-group">
+                        <span class="block-label">
+                            {t("settings.acceptedAnswer")}
+                        </span>
+                        <div class="segmented three-col">
+                            <button
+                                type="button"
+                                class="seg-btn"
+                                class:selected={matchRule === "exact"}
+                                onclick={() =>
+                                    applyWithHaptic({ matchRule: "exact" })}
+                            >
+                                {t("settings.exact")}
+                            </button>
+                            <button
+                                type="button"
+                                class="seg-btn"
+                                class:selected={matchRule === "song"}
+                                onclick={() =>
+                                    applyWithHaptic({ matchRule: "song" })}
+                            >
+                                {t("settings.song")}
+                            </button>
+                            <button
+                                type="button"
+                                class="seg-btn"
+                                class:selected={matchRule === "artist"}
+                                onclick={() =>
+                                    applyWithHaptic({ matchRule: "artist" })}
+                            >
+                                {t("settings.artist")}
+                            </button>
+                        </div>
+                    </div>
+                {/if}
+            {:else if gameMode === "bluff"}
+                <div class="sub-group">
+                    <span class="block-label">{t("settings.clipLength")}</span>
+                    <div class="segmented three-col">
+                        {#each CLIP_DURATIONS as secs}
+                            <button
+                                type="button"
+                                class="seg-btn"
+                                class:selected={bluffDuration === secs}
+                                onclick={() =>
+                                    applyWithHaptic({ bluffDuration: secs })}
+                            >
+                                {secs}s
+                            </button>
+                        {/each}
+                    </div>
+                </div>
+            {:else if gameMode === "yearGuess"}
+                <div class="sub-group">
+                    <span class="block-label">{t("settings.clipLength")}</span>
+                    <div class="segmented three-col">
+                        {#each CLIP_DURATIONS as secs}
+                            <button
+                                type="button"
+                                class="seg-btn"
+                                class:selected={yearDuration === secs}
+                                onclick={() =>
+                                    applyWithHaptic({ yearDuration: secs })}
+                            >
+                                {secs}s
+                            </button>
+                        {/each}
+                    </div>
+                </div>
+            {:else}
+                {#if gameMode === "race"}
+                    <div class="sub-group">
+                        <span class="block-label">
+                            {t("settings.raceRule")}
+                        </span>
+                        <div class="segmented two-col">
+                            <button
+                                type="button"
+                                class="seg-btn"
+                                class:selected={raceRule === "ranked"}
+                                onclick={() =>
+                                    applyWithHaptic({ raceRule: "ranked" })}
+                            >
+                                {t("settings.orderOfFinish")}
+                            </button>
+                            <button
+                                type="button"
+                                class="seg-btn"
+                                class:selected={raceRule === "first"}
+                                onclick={() =>
+                                    applyWithHaptic({ raceRule: "first" })}
+                            >
+                                {t("settings.firstWins")}
+                            </button>
+                        </div>
+                    </div>
+                {/if}
+
+                <div class="sub-group">
+                    <span class="block-label">
+                        {t("settings.acceptedAnswer")}
+                    </span>
                     <div class="segmented three-col">
                         <button
                             type="button"
@@ -308,7 +376,7 @@
                             onclick={() =>
                                 applyWithHaptic({ matchRule: "exact" })}
                         >
-                            Exact
+                            {t("settings.exact")}
                         </button>
                         <button
                             type="button"
@@ -317,7 +385,7 @@
                             onclick={() =>
                                 applyWithHaptic({ matchRule: "song" })}
                         >
-                            Song
+                            {t("settings.song")}
                         </button>
                         <button
                             type="button"
@@ -326,308 +394,199 @@
                             onclick={() =>
                                 applyWithHaptic({ matchRule: "artist" })}
                         >
-                            Artist
+                            {t("settings.artist")}
                         </button>
                     </div>
                 </div>
             {/if}
-        {:else if gameMode === "bluff"}
-            <div class="sub-group">
-                <div class="label-row">
-                    <span class="block-label">Clip Length</span>
-                    <span class="sub-hint">+500p spot • +250p per fool</span>
-                </div>
-                <div class="segmented three-col">
-                    {#each CLIP_DURATIONS as secs}
-                        <button
-                            type="button"
-                            class="seg-btn"
-                            class:selected={bluffDuration === secs}
-                            onclick={() =>
-                                applyWithHaptic({ bluffDuration: secs })}
-                        >
-                            {secs}s
-                        </button>
-                    {/each}
-                </div>
+        </div>
+    {:else if activeTab === "rules"}
+        <div class="settings-block">
+            <span class="block-label">{t("settings.rounds")}</span>
+            <div class="segmented four-col">
+                {#each ROUND_OPTIONS as count}
+                    <button
+                        type="button"
+                        class="seg-btn"
+                        class:selected={totalRounds === count}
+                        onclick={() => applyWithHaptic({ totalRounds: count })}
+                    >
+                        {count}
+                    </button>
+                {/each}
             </div>
-        {:else if gameMode === "yearGuess"}
-            <div class="sub-group">
-                <div class="label-row">
-                    <span class="block-label">Clip Length</span>
-                    <span class="sub-hint">
-                        Closest wins • Exact +200p bonus
-                    </span>
-                </div>
-                <div class="segmented three-col">
-                    {#each CLIP_DURATIONS as secs}
-                        <button
-                            type="button"
-                            class="seg-btn"
-                            class:selected={yearDuration === secs}
-                            onclick={() =>
-                                applyWithHaptic({ yearDuration: secs })}
-                        >
-                            {secs}s
-                        </button>
-                    {/each}
-                </div>
-            </div>
-        {:else}
-            {#if gameMode === "race"}
-                <div class="sub-group">
-                    <span class="block-label">Race Win Rule</span>
-                    <div class="segmented two-col">
-                        <button
-                            type="button"
-                            class="seg-btn"
-                            class:selected={raceRule === "ranked"}
-                            onclick={() =>
-                                applyWithHaptic({ raceRule: "ranked" })}
-                        >
-                            Order of Finish
-                        </button>
-                        <button
-                            type="button"
-                            class="seg-btn"
-                            class:selected={raceRule === "first"}
-                            onclick={() =>
-                                applyWithHaptic({ raceRule: "first" })}
-                        >
-                            First Wins
-                        </button>
-                    </div>
-                </div>
-            {/if}
+        </div>
 
-            <div class="sub-group">
-                <div class="label-row">
-                    <span class="block-label">Accepted Answer</span>
-                    <span class="sub-hint">
-                        {#if matchRule === "exact"}
-                            Title + Artist
-                        {:else if matchRule === "song"}
-                            Title only
-                        {:else}
-                            Artist only
-                        {/if}
-                    </span>
-                </div>
-                <div class="segmented three-col">
-                    <button
-                        type="button"
-                        class="seg-btn"
-                        class:selected={matchRule === "exact"}
-                        onclick={() => applyWithHaptic({ matchRule: "exact" })}
-                    >
-                        Exact
-                    </button>
-                    <button
-                        type="button"
-                        class="seg-btn"
-                        class:selected={matchRule === "song"}
-                        onclick={() => applyWithHaptic({ matchRule: "song" })}
-                    >
-                        Song
-                    </button>
-                    <button
-                        type="button"
-                        class="seg-btn"
-                        class:selected={matchRule === "artist"}
-                        onclick={() => applyWithHaptic({ matchRule: "artist" })}
-                    >
-                        Artist
-                    </button>
-                </div>
+        <div class="settings-block">
+            <div class="label-row">
+                <span class="block-label">{t("settings.playStyle")}</span>
+                <span class="sub-hint">
+                    {#if gameMode === "bluff"}
+                        {t("settings.bluffNoTurn")}
+                    {:else if turnBased}
+                        {t("settings.turnBasedHint")}
+                    {:else}
+                        {t("settings.everyoneHint")}
+                    {/if}
+                </span>
             </div>
-        {/if}
-    </div>
-
-    <!-- 3. Rounds, Play Style, Audio Output & Flow -->
-    <div class="settings-block">
-        <span class="block-label">Rounds</span>
-        <div class="segmented four-col">
-            {#each ROUND_OPTIONS as count}
+            <div class="segmented two-col">
                 <button
                     type="button"
-                    class="seg-btn"
-                    class:selected={totalRounds === count}
-                    onclick={() => applyWithHaptic({ totalRounds: count })}
+                    class="seg-btn with-icon"
+                    class:selected={!turnBased}
+                    onclick={() => applyWithHaptic({ turnBased: false })}
                 >
-                    {count}
+                    <Users size={14} />
+                    <span>{t("settings.everyone")}</span>
                 </button>
-            {/each}
+                <button
+                    type="button"
+                    class="seg-btn with-icon"
+                    class:selected={turnBased}
+                    disabled={gameMode === "bluff"}
+                    onclick={() => applyWithHaptic({ turnBased: true })}
+                >
+                    <User size={14} />
+                    <span>{t("settings.turnBased")}</span>
+                </button>
+            </div>
         </div>
-    </div>
 
-    <div class="settings-block">
-        <div class="label-row">
-            <span class="block-label">Play Style</span>
-            <span class="sub-hint">
-                {#if gameMode === "bluff"}
-                    Music Bluff requires all players
-                {:else if turnBased}
-                    1 player per song (rotates each turn)
-                {:else}
-                    Everyone guesses together
-                {/if}
-            </span>
-        </div>
-        <div class="segmented two-col">
-            <button
-                type="button"
-                class="seg-btn with-icon"
-                class:selected={!turnBased}
-                onclick={() => applyWithHaptic({ turnBased: false })}
-            >
-                <Users size={14} />
-                <span>Everyone</span>
-            </button>
-            <button
-                type="button"
-                class="seg-btn with-icon"
-                class:selected={turnBased}
-                disabled={gameMode === "bluff"}
-                onclick={() => applyWithHaptic({ turnBased: true })}
-            >
-                <User size={14} />
-                <span>Turn-Based</span>
-            </button>
-        </div>
-    </div>
-
-    <div class="settings-block">
-        <div class="label-row">
-            <span class="block-label">Audio Output</span>
-            <span class="sub-hint">
-                {remoteAudio
-                    ? "Plays on every player's device (Remote)"
-                    : "Plays on host speaker only (Same room)"}
-            </span>
-        </div>
-        <div class="segmented two-col">
-            <button
-                type="button"
-                class="seg-btn with-icon"
-                class:selected={!remoteAudio}
-                onclick={() => applyWithHaptic({ remoteAudio: false })}
-            >
-                <Volume2 size={14} />
-                <span>Host Only</span>
-            </button>
-            <button
-                type="button"
-                class="seg-btn with-icon"
-                class:selected={remoteAudio}
-                onclick={() => applyWithHaptic({ remoteAudio: true })}
-            >
-                <Headphones size={14} />
-                <span>All Devices</span>
-            </button>
-        </div>
-    </div>
-
-    <div class="settings-block">
-        <div class="label-row">
-            <span class="block-label">Round Flow</span>
-            <span class="sub-hint">
-                {autoAdvance ? "Advances automatically" : "Host advances steps"}
-            </span>
-        </div>
-        <div class="segmented two-col">
-            <button
-                type="button"
-                class="seg-btn with-icon"
-                class:selected={!autoAdvance}
-                onclick={() => applyWithHaptic({ autoAdvance: false })}
-            >
-                <Hand size={14} />
-                <span>Manual</span>
-            </button>
-            <button
-                type="button"
-                class="seg-btn with-icon"
-                class:selected={autoAdvance}
-                onclick={() => applyWithHaptic({ autoAdvance: true })}
-            >
-                <Play size={14} />
-                <span>Auto-Play</span>
-            </button>
-        </div>
-    </div>
-
-    <!-- 4. Song Pool Filters -->
-    <div class="pool-section">
-        <div class="sub-group">
+        <div class="settings-block">
             <div class="label-row">
-                <span class="block-label icon-label">
-                    <Globe size={13} />
-                    <span>Region</span>
+                <span class="block-label">{t("settings.audioOutput")}</span>
+                <span class="sub-hint">
+                    {remoteAudio
+                        ? t("settings.allDevicesHint")
+                        : t("settings.hostOnlyHint")}
                 </span>
-                {#if !allRegionsSelected}
-                    <button
-                        type="button"
-                        class="reset-link"
-                        onclick={() =>
-                            selectAllFilters("regions", REGION_OPTIONS)}
-                    >
-                        All
-                    </button>
-                {/if}
             </div>
-            <div class="pill-wrap">
-                {#each REGION_OPTIONS as opt}
-                    <button
-                        type="button"
-                        class="filter-pill"
-                        class:selected={selectedRegions.includes(opt.id)}
-                        onclick={() => toggleFilter("regions", opt.id)}
-                    >
-                        {opt.label}
-                    </button>
-                {/each}
+            <div class="segmented two-col">
+                <button
+                    type="button"
+                    class="seg-btn with-icon"
+                    class:selected={!remoteAudio}
+                    onclick={() => applyWithHaptic({ remoteAudio: false })}
+                >
+                    <Volume2 size={14} />
+                    <span>{t("settings.hostOnly")}</span>
+                </button>
+                <button
+                    type="button"
+                    class="seg-btn with-icon"
+                    class:selected={remoteAudio}
+                    onclick={() => applyWithHaptic({ remoteAudio: true })}
+                >
+                    <Headphones size={14} />
+                    <span>{t("settings.allDevices")}</span>
+                </button>
             </div>
         </div>
 
-        <div class="sub-group">
+        <div class="settings-block">
             <div class="label-row">
-                <span class="block-label icon-label">
-                    <Disc3 size={13} />
-                    <span>Genres</span>
+                <span class="block-label">{t("settings.roundFlow")}</span>
+                <span class="sub-hint">
+                    {autoAdvance
+                        ? t("settings.autoPlayHint")
+                        : t("settings.manualHint")}
                 </span>
-                {#if !allGenresSelected}
-                    <button
-                        type="button"
-                        class="reset-link"
-                        onclick={() =>
-                            selectAllFilters("genres", GENRE_OPTIONS)}
-                    >
-                        All
-                    </button>
-                {/if}
             </div>
-            <div class="pill-wrap">
-                {#each GENRE_OPTIONS as opt}
-                    <button
-                        type="button"
-                        class="filter-pill"
-                        class:selected={selectedGenres.includes(opt.id)}
-                        onclick={() => toggleFilter("genres", opt.id)}
-                    >
-                        {opt.label}
-                    </button>
-                {/each}
+            <div class="segmented two-col">
+                <button
+                    type="button"
+                    class="seg-btn with-icon"
+                    class:selected={!autoAdvance}
+                    onclick={() => applyWithHaptic({ autoAdvance: false })}
+                >
+                    <Hand size={14} />
+                    <span>{t("settings.manual")}</span>
+                </button>
+                <button
+                    type="button"
+                    class="seg-btn with-icon"
+                    class:selected={autoAdvance}
+                    onclick={() => applyWithHaptic({ autoAdvance: true })}
+                >
+                    <Play size={14} />
+                    <span>{t("settings.autoPlay")}</span>
+                </button>
             </div>
         </div>
-    </div>
+    {:else}
+        <div class="pool-section">
+            <div class="sub-group">
+                <div class="label-row">
+                    <span class="block-label icon-label">
+                        <Globe size={13} />
+                        <span>{t("settings.region")}</span>
+                    </span>
+                    {#if !allRegionsSelected}
+                        <button
+                            type="button"
+                            class="reset-link"
+                            onclick={() =>
+                                selectAllFilters("regions", REGION_OPTIONS)}
+                        >
+                            {t("settings.all")}
+                        </button>
+                    {/if}
+                </div>
+                <div class="pill-wrap">
+                    {#each REGION_OPTIONS as opt}
+                        <button
+                            type="button"
+                            class="filter-pill"
+                            class:selected={selectedRegions.includes(opt.id)}
+                            onclick={() => toggleFilter("regions", opt.id)}
+                        >
+                            {opt.label}
+                        </button>
+                    {/each}
+                </div>
+            </div>
+
+            <div class="sub-group">
+                <div class="label-row">
+                    <span class="block-label icon-label">
+                        <Disc3 size={13} />
+                        <span>{t("settings.genres")}</span>
+                    </span>
+                    {#if !allGenresSelected}
+                        <button
+                            type="button"
+                            class="reset-link"
+                            onclick={() =>
+                                selectAllFilters("genres", GENRE_OPTIONS)}
+                        >
+                            {t("settings.all")}
+                        </button>
+                    {/if}
+                </div>
+                <div class="pill-wrap">
+                    {#each GENRE_OPTIONS as opt}
+                        <button
+                            type="button"
+                            class="filter-pill"
+                            class:selected={selectedGenres.includes(opt.id)}
+                            onclick={() => toggleFilter("genres", opt.id)}
+                        >
+                            {opt.label}
+                        </button>
+                    {/each}
+                </div>
+            </div>
+        </div>
+    {/if}
 </div>
 
 <style>
     .settings-panel {
         display: flex;
         flex-direction: column;
-        gap: 0.95rem;
-        padding-top: 1rem;
+        gap: 0.85rem;
+        padding-top: 0.9rem;
         border-top: 1px solid var(--border);
         text-align: left;
     }
@@ -654,6 +613,20 @@
         letter-spacing: 0.08em;
     }
 
+    .summary-strip {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 0.4rem;
+        font-size: 0.76rem;
+        font-weight: 600;
+        color: var(--muted);
+        padding: 0.42rem 0.7rem;
+        border-radius: 10px;
+        background: rgba(7, 11, 20, 0.55);
+        border: 1px solid var(--border);
+    }
+
     .pool-pill {
         display: inline-flex;
         align-items: center;
@@ -671,6 +644,84 @@
         background: rgba(250, 204, 21, 0.14);
         border-color: rgba(250, 204, 21, 0.35);
         color: #facc15;
+    }
+
+    .mode-grid {
+        display: grid;
+        grid-template-columns: repeat(2, 1fr);
+        gap: 0.45rem;
+    }
+
+    .mode-tile {
+        display: flex;
+        align-items: center;
+        gap: 0.55rem;
+        padding: 0.55rem 0.65rem;
+        border-radius: 12px;
+        border: 1px solid var(--border);
+        background: rgba(7, 11, 20, 0.65);
+        color: var(--text);
+        text-align: left;
+        cursor: pointer;
+        transition:
+            border-color 0.15s ease,
+            background-color 0.15s ease;
+    }
+
+    .mode-tile.selected {
+        background: rgba(56, 189, 248, 0.14);
+        border-color: rgba(56, 189, 248, 0.55);
+    }
+
+    .mode-icon {
+        width: 30px;
+        height: 30px;
+        border-radius: 9px;
+        background: var(--surface-2);
+        color: var(--muted);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        flex-shrink: 0;
+    }
+
+    .mode-tile.selected .mode-icon {
+        background: rgba(56, 189, 248, 0.2);
+        color: var(--accent);
+    }
+
+    .mode-tile-text {
+        display: flex;
+        flex-direction: column;
+        min-width: 0;
+    }
+
+    .mode-tile-text strong {
+        font-size: 0.82rem;
+        font-weight: 700;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
+
+    .mode-tag {
+        font-size: 0.66rem;
+        color: var(--muted);
+    }
+
+    .mode-tile.selected .mode-tag {
+        color: var(--accent);
+    }
+
+    .mode-desc-banner {
+        margin: 0;
+        font-size: 0.78rem;
+        color: var(--muted);
+        line-height: 1.35;
+        padding: 0.45rem 0.7rem;
+        border-radius: 10px;
+        background: rgba(56, 189, 248, 0.07);
+        border: 1px solid rgba(56, 189, 248, 0.18);
     }
 
     .settings-block,
@@ -715,104 +766,6 @@
         cursor: pointer;
     }
 
-    .reset-link:hover {
-        text-decoration: underline;
-    }
-
-    /* Mode Selector Cards */
-    .mode-list {
-        display: flex;
-        flex-direction: column;
-        gap: 0.45rem;
-    }
-
-    .mode-card {
-        contain: layout style;
-        width: 100%;
-        display: flex;
-        align-items: center;
-        gap: 0.75rem;
-        padding: 0.65rem 0.8rem;
-        border-radius: 12px;
-        border: 1px solid var(--border);
-        background: rgba(7, 11, 20, 0.65);
-        color: var(--text);
-        text-align: left;
-        cursor: pointer;
-        transition:
-            border-color 0.15s ease,
-            background-color 0.15s ease;
-    }
-
-    .mode-card:hover {
-        border-color: rgba(56, 189, 248, 0.3);
-    }
-
-    .mode-card.selected {
-        background: rgba(56, 189, 248, 0.13);
-        border-color: rgba(56, 189, 248, 0.55);
-    }
-
-    .mode-icon {
-        width: 34px;
-        height: 34px;
-        border-radius: 10px;
-        background: var(--surface-2);
-        color: var(--muted);
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        flex-shrink: 0;
-        transition:
-            background-color 0.15s ease,
-            color 0.15s ease;
-    }
-
-    .mode-card.selected .mode-icon {
-        background: rgba(56, 189, 248, 0.2);
-        color: var(--accent);
-    }
-
-    .mode-copy {
-        flex: 1;
-        min-width: 0;
-    }
-
-    .mode-top {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        gap: 0.5rem;
-    }
-
-    .mode-top strong {
-        font-size: 0.9rem;
-        font-weight: 700;
-    }
-
-    .mode-tag {
-        font-size: 0.68rem;
-        font-weight: 700;
-        padding: 0.14rem 0.5rem;
-        border-radius: 999px;
-        background: var(--surface-2);
-        color: var(--muted);
-        flex-shrink: 0;
-    }
-
-    .mode-card.selected .mode-tag {
-        background: rgba(56, 189, 248, 0.22);
-        color: var(--accent);
-    }
-
-    .mode-copy p {
-        margin: 0.15rem 0 0;
-        font-size: 0.75rem;
-        color: var(--muted);
-        line-height: 1.25;
-    }
-
-    /* Contextual Mode Rules Container */
     .mode-rules-box {
         display: flex;
         flex-direction: column;
@@ -823,7 +776,6 @@
         border: 1px solid var(--border);
     }
 
-    /* Segmented Controls */
     .segmented {
         display: grid;
         gap: 0.35rem;
@@ -880,13 +832,10 @@
         cursor: not-allowed;
     }
 
-    /* Song Pool Section */
     .pool-section {
         display: flex;
         flex-direction: column;
-        gap: 0.75rem;
-        padding-top: 0.75rem;
-        border-top: 1px dashed var(--border);
+        gap: 0.85rem;
     }
 
     .pill-wrap {
@@ -904,10 +853,6 @@
         font-size: 0.78rem;
         font-weight: 600;
         cursor: pointer;
-        transition:
-            background-color 0.14s ease,
-            border-color 0.14s ease,
-            color 0.14s ease;
     }
 
     .filter-pill.selected {

@@ -1,4 +1,4 @@
-// src/lib/roomService.js
+// src/lib/services/roomService.js
 import {
     ref,
     set,
@@ -236,6 +236,9 @@ export async function revealRound(roomCode, revealData, updatedPlayers, updatedG
 
     for (const [playerId, data] of Object.entries(updatedPlayers)) {
         updates[`players/${playerId}/score`] = data.score;
+        if (typeof data.streak === 'number') {
+            updates[`players/${playerId}/streak`] = data.streak;
+        }
     }
 
     if (updatedGuesses) {

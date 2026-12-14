@@ -73,6 +73,7 @@
         scoreYearGuessRound,
         scoreStandardRound,
     } from "../game/scoring.js";
+    import { t } from "../i18n/i18n.svelte.js";
     import SnippetProgress from "../ui/SnippetProgress.svelte";
     import AlbumCover from "../ui/AlbumCover.svelte";
     import VolumeBar from "../ui/VolumeBar.svelte";
@@ -236,7 +237,9 @@
 
     let allAnsweredCorrectly = $derived(
         activeRoundPlayers.length > 0 &&
-            activeRoundPlayers.every((p) => guesses[p.id]?.status === "correct"),
+            activeRoundPlayers.every(
+                (p) => guesses[p.id]?.status === "correct",
+            ),
     );
 
     let allActed = $derived(
@@ -780,7 +783,10 @@
 
         if (isTurnBased) {
             if (currentTurnIndex + 1 < turnOrderPlayers.length) {
-                await loadAndStartRound(round.roundNumber, currentTurnIndex + 1);
+                await loadAndStartRound(
+                    round.roundNumber,
+                    currentTurnIndex + 1,
+                );
             } else {
                 await loadAndStartRound(round.roundNumber + 1, 0);
             }
@@ -1019,8 +1025,12 @@
                     {round.roundNumber} / {totalRounds}
                 </span>
                 {#if isPlayingClip}
-                    <span class="eq" aria-hidden="true">
-                        <i></i><i></i><i></i>
+                    <span
+                        class="vinyl-indicator"
+                        aria-label={t("game.playingAudio")}
+                    >
+                        <span class="vinyl-pulse"></span>
+                        <Disc3 size={16} class="vinyl-disc" />
                     </span>
                 {/if}
             </div>
@@ -1115,8 +1125,12 @@
                         : `${round.roundNumber} / ${totalRounds}`}
                 </span>
                 {#if isPlayingClip}
-                    <span class="eq" aria-hidden="true">
-                        <i></i><i></i><i></i>
+                    <span
+                        class="vinyl-indicator"
+                        aria-label={t("game.playingAudio")}
+                    >
+                        <span class="vinyl-pulse"></span>
+                        <Disc3 size={16} class="vinyl-disc" />
                     </span>
                 {/if}
             </div>
@@ -1124,7 +1138,9 @@
                 {#if gameMode === "race"}
                     <span class="badge race-badge">
                         <Zap size={12} />
-                        <span>{raceRule === "first" ? "First Wins" : "Race"}</span>
+                        <span>
+                            {raceRule === "first" ? "First Wins" : "Race"}
+                        </span>
                     </span>
                 {:else if gameMode === "reverse"}
                     <span class="badge reverse-badge">
@@ -1138,7 +1154,9 @@
                 {:else if gameMode === "multipleChoice" && choicePlayStyle === "full30"}
                     <span class="badge choice-badge">
                         <ListChecks size={12} />
-                        <span>30s ({round.choices?.length ?? choiceCount})</span>
+                        <span>
+                            30s ({round.choices?.length ?? choiceCount})
+                        </span>
                     </span>
                 {:else if gameMode === "yearGuess"}
                     <span class="badge year-badge">
@@ -1164,7 +1182,7 @@
 
         {#if isTurnBased && activePlayerName}
             <div class="turn-banner">
-                <span>Current Turn:</span>
+                <span>{t("game.currentTurn")}</span>
                 <strong>{activePlayerName}</strong>
             </div>
         {/if}
@@ -1240,7 +1258,9 @@
                         <span>Reveal</span>
                     {:else if gameMode === "lowpass"}
                         <SkipForward size={16} />
-                        <span>Clearer ({LOWPASS_LABELS[snippetIndex + 1]})</span>
+                        <span>
+                            Clearer ({LOWPASS_LABELS[snippetIndex + 1]})
+                        </span>
                     {:else}
                         <SkipForward size={16} />
                         <span>Next ({BREAKPOINTS[snippetIndex + 1]}s)</span>
@@ -1315,7 +1335,6 @@
         {/if}
 
         <PlayerStatusList
-            title="Players"
             mode="guessing"
             {players}
             {guesses}
@@ -1373,14 +1392,7 @@
                 />
             {/if}
 
-            <Scoreboard
-                title="Scores"
-                {players}
-                {guesses}
-                {myId}
-                {gameMode}
-                detailed={true}
-            />
+            <Scoreboard {players} {guesses} {myId} {gameMode} detailed={true} />
 
             {#if isLastRound}
                 <button class="btn primary" onclick={handleFinishGame}>
@@ -1398,7 +1410,8 @@
                             {#if hasMoreTurnsInRound && nextTurnPlayer}
                                 Next Turn ({nextTurnPlayer.name} • R{round.roundNumber}/{totalRounds})
                             {:else}
-                                Start Round {round.roundNumber + 1}/{totalRounds}
+                                Start Round {round.roundNumber +
+                                    1}/{totalRounds}
                             {/if}
                         {:else}
                             Next Song ({round.roundNumber + 1}/{totalRounds})
@@ -1581,35 +1594,38 @@
         font-weight: 800;
     }
 
-    .eq {
+    .vinyl-indicator {
+        position: relative;
         display: inline-flex;
-        align-items: flex-end;
-        gap: 2px;
-        height: 14px;
+        align-items: center;
+        justify-content: center;
+        width: 24px;
+        height: 24px;
+        color: var(--accent);
+        flex-shrink: 0;
     }
 
-    .eq i {
-        display: block;
-        width: 3px;
-        background: var(--accent);
-        border-radius: 2px;
-        animation: eq-bounce 0.65s ease-in-out infinite alternate;
+    .vinyl-pulse {
+        position: absolute;
+        inset: 0;
+        border-radius: 999px;
+        border: 2px solid var(--accent);
+        opacity: 0.6;
+        animation: vinylPulse 1.3s ease-out infinite;
     }
 
-    .eq i:nth-child(2) {
-        animation-delay: 0.18s;
+    .vinyl-indicator :global(.vinyl-disc) {
+        animation: spin 1.6s linear infinite;
     }
 
-    .eq i:nth-child(3) {
-        animation-delay: 0.34s;
-    }
-
-    @keyframes eq-bounce {
-        from {
-            height: 4px;
+    @keyframes vinylPulse {
+        0% {
+            transform: scale(0.75);
+            opacity: 0.75;
         }
-        to {
-            height: 14px;
+        100% {
+            transform: scale(1.45);
+            opacity: 0;
         }
     }
 

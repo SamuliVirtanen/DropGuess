@@ -1,19 +1,59 @@
 <script>
     import { flip } from "svelte/animate";
-    import { Crown, CheckCircle2, XCircle, MinusCircle } from "lucide-svelte";
+    import {
+        Crown,
+        CheckCircle2,
+        XCircle,
+        MinusCircle,
+        Flame,
+    } from "lucide-svelte";
+    import { t } from "../i18n/i18n.svelte.js";
 
     let {
-        title = "Scores",
+        title = "",
         players = [],
         guesses = {},
         myId = "",
         gameMode = "classic",
         detailed = false,
     } = $props();
+
+    let displayedScores = $state({});
+
+    $effect(() => {
+        const targets = {};
+        const startValues = {};
+        for (const p of players) {
+            targets[p.id] = p.score ?? 0;
+            startValues[p.id] = displayedScores[p.id] ?? p.score ?? 0;
+        }
+
+        let rafId;
+        const duration = 550;
+        const startTime = performance.now();
+
+        function tick(now) {
+            const progress = Math.min(1, (now - startTime) / duration);
+            const eased = 1 - Math.pow(1 - progress, 3);
+            const next = {};
+            for (const p of players) {
+                const from = startValues[p.id];
+                const to = targets[p.id];
+                next[p.id] = Math.round(from + (to - from) * eased);
+            }
+            displayedScores = next;
+            if (progress < 1) {
+                rafId = requestAnimationFrame(tick);
+            }
+        }
+
+        rafId = requestAnimationFrame(tick);
+        return () => cancelAnimationFrame(rafId);
+    });
 </script>
 
 <div class="scoreboard">
-    <h3>{title}</h3>
+    <h3>{title || t("game.scores")}</h3>
     {#each players as p, i (p.id)}
         {@const g = guesses[p.id]}
         {@const isMe = p.id === myId}
@@ -32,14 +72,21 @@
                         {/if}
                     </span>
                     <span class="player-name-text">{p.name}</span>
+                    {#if (p.streak ?? 0) >= 2}
+                        <span class="streak-badge" title="Streak">
+                            <Flame size={11} />
+                            <span>{p.streak}x</span>
+                        </span>
+                    {/if}
                     {#if isMe}
-                        <span class="you-tag">You</span>
+                        <span class="you-tag">{t("game.you")}</span>
                     {/if}
                 </span>
 
                 {#if gameMode === "yearGuess" && typeof g?.year === "number"}
                     <span class="sub-info">
-                        {detailed ? `Guessed ${g.year}` : g.year} ({g.yearDiff === 0
+                        {detailed ? `Guessed ${g.year}` : g.year} ({g.yearDiff ===
+                        0
                             ? "Exact!"
                             : detailed
                               ? `${g.yearDiff} ${g.yearDiff === 1 ? "yr" : "yrs"} off`
@@ -71,12 +118,12 @@
                     {:else if g?.outcome === "wrong"}
                         <span class="pill wrong">
                             <XCircle size={12} />
-                            <span>Wrong</span>
+                            <span>{t("game.wrong")}</span>
                         </span>
                     {:else if g?.outcome === "skipped"}
                         <span class="pill skipped">
                             <MinusCircle size={12} />
-                            <span>Skip</span>
+                            <span>{t("game.skip")}</span>
                         </span>
                     {/if}
                 {:else if g?.outcome === "correct"}
@@ -86,7 +133,17 @@
                 {:else if g?.outcome === "wrong"}
                     <span class="mini-delta wrong">0p</span>
                 {/if}
-                <strong class="pts">{p.score}p</strong>
+
+                <div class="pts-wrap">
+                    {#if (g?.pointsEarned ?? 0) > 0}
+                        {#key `${p.id}_${p.score}`}
+                            <span class="float-pts">+{g.pointsEarned}p</span>
+                        {/key}
+                    {/if}
+                    <strong class="pts">
+                        {displayedScores[p.id] ?? p.score}p
+                    </strong>
+                </div>
             </div>
         </div>
     {/each}
@@ -162,7 +219,7 @@
     .name {
         display: flex;
         align-items: center;
-        gap: 0.45rem;
+        gap: 0.4rem;
         font-weight: 600;
         min-width: 0;
     }
@@ -171,6 +228,20 @@
         white-space: nowrap;
         overflow: hidden;
         text-overflow: ellipsis;
+    }
+
+    .streak-badge {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.15rem;
+        padding: 0.12rem 0.42rem;
+        border-radius: 999px;
+        background: rgba(251, 146, 60, 0.2);
+        border: 1px solid rgba(251, 146, 60, 0.45);
+        color: #fb923c;
+        font-size: 0.68rem;
+        font-weight: 800;
+        flex-shrink: 0;
     }
 
     .sub-info {
@@ -215,11 +286,45 @@
         flex-shrink: 0;
     }
 
+    .pts-wrap {
+        position: relative;
+        display: inline-flex;
+        align-items: center;
+    }
+
+    .float-pts {
+        position: absolute;
+        right: 0;
+        top: -1.1rem;
+        font-size: 0.72rem;
+        font-weight: 800;
+        color: #4ade80;
+        pointer-events: none;
+        animation: floatUpFade 1.1s ease-out forwards;
+    }
+
+    @keyframes floatUpFade {
+        0% {
+            opacity: 0;
+            transform: translateY(6px) scale(0.9);
+        }
+        20% {
+            opacity: 1;
+            transform: translateY(0) scale(1.05);
+        }
+        100% {
+            opacity: 0;
+            transform: translateY(-14px) scale(1);
+        }
+    }
+
     .pts {
+        font-family: var(--font-display);
         color: var(--accent);
         font-size: 0.9rem;
         min-width: 44px;
         text-align: right;
+        font-variant-numeric: tabular-nums;
     }
 
     .pill {
