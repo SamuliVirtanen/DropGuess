@@ -26,8 +26,13 @@ html {
   color: var(--text);
   font-family: var(--font-sans);
   touch-action: pan-y;
+  overscroll-behavior-y: contain;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
+}
+
+body {
+  overscroll-behavior-y: contain;
 }
 
 h1,
