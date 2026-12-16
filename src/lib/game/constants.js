@@ -36,6 +36,7 @@ export const DEFAULT_SETTINGS = {
     choiceCount: 4,
     choicePlayStyle: "steps",
     reverseInput: "choices",
+    raceInput: "search",
     bluffDuration: 15,
     yearDuration: 15,
     raceRule: "ranked",
@@ -44,5 +45,6 @@ export const DEFAULT_SETTINGS = {
     remoteAudio: false,
     matchRule: "exact",
     regions: ["finnish", "international"],
-    genres: ["pop", "rock", "hiphop", "electronic", "metal"],
+    genres: ["pop", "rock", "hiphop", "electronic", "metal", "other"],
+    decades: ["pre80s", "80s", "90s", "2000s", "2010s", "2020s"],
 };

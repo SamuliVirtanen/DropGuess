@@ -68,6 +68,7 @@ export async function createRoom(hostId, initialSettings = {}) {
                 choiceCount: 4,
                 choicePlayStyle: 'steps', // 'steps' | 'full30'
                 reverseInput: 'choices',  // 'choices' | 'search'
+                raceInput: 'search',      // 'search' | 'choices'
                 bluffDuration: 15,
                 yearDuration: 15,
                 raceRule: 'ranked',
@@ -76,7 +77,8 @@ export async function createRoom(hostId, initialSettings = {}) {
                 remoteAudio: false,
                 matchRule: 'exact', // 'exact' | 'song' | 'artist'
                 regions: ['finnish', 'international'],
-                genres: ['pop', 'rock', 'hiphop', 'electronic', 'metal'],
+                genres: ['pop', 'rock', 'hiphop', 'electronic', 'metal', 'other'],
+                decades: ['pre80s', '80s', '90s', '2000s', '2010s', '2020s'],
                 ...initialSettings,
                 breakpoints: { 0: 1, 1: 2, 2: 4, 3: 8, 4: 15, 5: 30 }
             }

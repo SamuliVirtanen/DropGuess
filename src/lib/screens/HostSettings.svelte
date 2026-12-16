@@ -22,11 +22,12 @@
         ROUND_OPTIONS,
         REGION_OPTIONS,
         GENRE_OPTIONS,
+        DECADE_OPTIONS,
     } from "../game/songCatalog.js";
     import { hapticTap } from "../services/haptics.js";
     import { t } from "../i18n/i18n.svelte.js";
 
-    const CHOICE_COUNTS = [4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16];
+    const CHOICE_COUNTS = [4, 6, 8, 10, 12, 14, 16, 18, 20, 22];
     const CLIP_DURATIONS = [8, 15, 30];
 
     const GAME_MODES = [
@@ -47,6 +48,7 @@
     let choiceCount = $derived(settings?.choiceCount ?? 4);
     let choicePlayStyle = $derived(settings?.choicePlayStyle ?? "steps");
     let reverseInput = $derived(settings?.reverseInput ?? "choices");
+    let raceInput = $derived(settings?.raceInput ?? "search");
     let bluffDuration = $derived(settings?.bluffDuration ?? 15);
     let yearDuration = $derived(settings?.yearDuration ?? 15);
     let raceRule = $derived(settings?.raceRule ?? "ranked");
@@ -57,14 +59,30 @@
     let turnBased = $derived(
         gameMode !== "bluff" && Boolean(settings?.turnBased),
     );
-    let selectedRegions = $derived(settings?.regions ?? []);
-    let selectedGenres = $derived(settings?.genres ?? []);
+    let selectedRegions = $derived(
+        settings?.regions?.length
+            ? settings.regions
+            : REGION_OPTIONS.map((o) => o.id),
+    );
+    let selectedGenres = $derived(
+        settings?.genres?.length
+            ? settings.genres
+            : GENRE_OPTIONS.map((o) => o.id),
+    );
+    let selectedDecades = $derived(
+        settings?.decades?.length
+            ? settings.decades
+            : DECADE_OPTIONS.map((o) => o.id),
+    );
 
     let allRegionsSelected = $derived(
         REGION_OPTIONS.every((opt) => selectedRegions.includes(opt.id)),
     );
     let allGenresSelected = $derived(
         GENRE_OPTIONS.every((opt) => selectedGenres.includes(opt.id)),
+    );
+    let allDecadesSelected = $derived(
+        DECADE_OPTIONS.every((opt) => selectedDecades.includes(opt.id)),
     );
 
     function applyWithHaptic(partial) {
@@ -77,15 +95,14 @@
         activeTab = tab;
     }
 
-    function toggleFilter(key, id) {
-        const current = settings?.[key] ?? [];
-        const exists = current.includes(id);
-        if (exists && current.length === 1) return;
+    function toggleFilter(key, currentList, id) {
+        const exists = currentList.includes(id);
+        if (exists && currentList.length === 1) return;
 
         hapticTap();
         const next = exists
-            ? current.filter((item) => item !== id)
-            : [...current, id];
+            ? currentList.filter((item) => item !== id)
+            : [...currentList, id];
         onApplySetting({ [key]: next });
     }
 
@@ -362,42 +379,89 @@
                             </button>
                         </div>
                     </div>
+
+                    <div class="sub-group">
+                        <span class="block-label">
+                            {t("settings.answerStyle")}
+                        </span>
+                        <div class="segmented two-col">
+                            <button
+                                type="button"
+                                class="seg-btn"
+                                class:selected={raceInput === "choices"}
+                                onclick={() =>
+                                    applyWithHaptic({ raceInput: "choices" })}
+                            >
+                                {t("settings.multipleChoice")}
+                            </button>
+                            <button
+                                type="button"
+                                class="seg-btn"
+                                class:selected={raceInput === "search"}
+                                onclick={() =>
+                                    applyWithHaptic({ raceInput: "search" })}
+                            >
+                                {t("settings.searchType")}
+                            </button>
+                        </div>
+                    </div>
                 {/if}
 
-                <div class="sub-group">
-                    <span class="block-label">
-                        {t("settings.acceptedAnswer")}
-                    </span>
-                    <div class="segmented three-col">
-                        <button
-                            type="button"
-                            class="seg-btn"
-                            class:selected={matchRule === "exact"}
-                            onclick={() =>
-                                applyWithHaptic({ matchRule: "exact" })}
-                        >
-                            {t("settings.exact")}
-                        </button>
-                        <button
-                            type="button"
-                            class="seg-btn"
-                            class:selected={matchRule === "song"}
-                            onclick={() =>
-                                applyWithHaptic({ matchRule: "song" })}
-                        >
-                            {t("settings.song")}
-                        </button>
-                        <button
-                            type="button"
-                            class="seg-btn"
-                            class:selected={matchRule === "artist"}
-                            onclick={() =>
-                                applyWithHaptic({ matchRule: "artist" })}
-                        >
-                            {t("settings.artist")}
-                        </button>
+                {#if gameMode === "race" && raceInput === "choices"}
+                    <div class="sub-group">
+                        <span class="block-label">
+                            {t("settings.songOptions")}
+                        </span>
+                        <div class="segmented choice-grid">
+                            {#each CHOICE_COUNTS as count}
+                                <button
+                                    type="button"
+                                    class="seg-btn"
+                                    class:selected={choiceCount === count}
+                                    onclick={() =>
+                                        applyWithHaptic({ choiceCount: count })}
+                                >
+                                    {count}
+                                </button>
+                            {/each}
+                        </div>
                     </div>
-                </div>
+                {:else}
+                    <div class="sub-group">
+                        <span class="block-label">
+                            {t("settings.acceptedAnswer")}
+                        </span>
+                        <div class="segmented three-col">
+                            <button
+                                type="button"
+                                class="seg-btn"
+                                class:selected={matchRule === "exact"}
+                                onclick={() =>
+                                    applyWithHaptic({ matchRule: "exact" })}
+                            >
+                                {t("settings.exact")}
+                            </button>
+                            <button
+                                type="button"
+                                class="seg-btn"
+                                class:selected={matchRule === "song"}
+                                onclick={() =>
+                                    applyWithHaptic({ matchRule: "song" })}
+                            >
+                                {t("settings.song")}
+                            </button>
+                            <button
+                                type="button"
+                                class="seg-btn"
+                                class:selected={matchRule === "artist"}
+                                onclick={() =>
+                                    applyWithHaptic({ matchRule: "artist" })}
+                            >
+                                {t("settings.artist")}
+                            </button>
+                        </div>
+                    </div>
+                {/if}
             {/if}
         </div>
     {:else if activeTab === "rules"}
@@ -539,9 +603,14 @@
                             type="button"
                             class="filter-pill"
                             class:selected={selectedRegions.includes(opt.id)}
-                            onclick={() => toggleFilter("regions", opt.id)}
+                            onclick={() =>
+                                toggleFilter(
+                                    "regions",
+                                    selectedRegions,
+                                    opt.id,
+                                )}
                         >
-                            {opt.label}
+                            {t(opt.labelKey)}
                         </button>
                     {/each}
                 </div>
@@ -570,9 +639,46 @@
                             type="button"
                             class="filter-pill"
                             class:selected={selectedGenres.includes(opt.id)}
-                            onclick={() => toggleFilter("genres", opt.id)}
+                            onclick={() =>
+                                toggleFilter("genres", selectedGenres, opt.id)}
                         >
-                            {opt.label}
+                            {t(opt.labelKey)}
+                        </button>
+                    {/each}
+                </div>
+            </div>
+
+            <div class="sub-group">
+                <div class="label-row">
+                    <span class="block-label icon-label">
+                        <Calendar size={13} />
+                        <span>{t("settings.decades")}</span>
+                    </span>
+                    {#if !allDecadesSelected}
+                        <button
+                            type="button"
+                            class="reset-link"
+                            onclick={() =>
+                                selectAllFilters("decades", DECADE_OPTIONS)}
+                        >
+                            {t("settings.all")}
+                        </button>
+                    {/if}
+                </div>
+                <div class="pill-wrap">
+                    {#each DECADE_OPTIONS as opt}
+                        <button
+                            type="button"
+                            class="filter-pill"
+                            class:selected={selectedDecades.includes(opt.id)}
+                            onclick={() =>
+                                toggleFilter(
+                                    "decades",
+                                    selectedDecades,
+                                    opt.id,
+                                )}
+                        >
+                            {t(opt.labelKey)}
                         </button>
                     {/each}
                 </div>
@@ -798,7 +904,7 @@
     }
 
     .segmented.choice-grid {
-        grid-template-columns: repeat(7, 1fr);
+        grid-template-columns: repeat(5, 1fr);
     }
 
     .seg-btn {

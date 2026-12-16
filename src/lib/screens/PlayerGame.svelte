@@ -84,6 +84,7 @@
     let gameMode = $derived(settings.gameMode ?? "classic");
     let choicePlayStyle = $derived(settings.choicePlayStyle ?? "steps");
     let reverseInput = $derived(settings.reverseInput ?? "choices");
+    let raceInput = $derived(settings.raceInput ?? "search");
     let bluffDuration = $derived(settings.bluffDuration ?? 15);
     let yearDuration = $derived(settings.yearDuration ?? 15);
     let raceRule = $derived(settings.raceRule ?? "ranked");
@@ -110,7 +111,8 @@
 
     let isChoiceMode = $derived(
         gameMode === "multipleChoice" ||
-            (gameMode === "reverse" && reverseInput === "choices"),
+            (gameMode === "reverse" && reverseInput === "choices") ||
+            (gameMode === "race" && raceInput === "choices"),
     );
     let isStepBasedMode = $derived(
         gameMode === "classic" ||
@@ -1207,6 +1209,20 @@
                         <span>{t("player.youSkipped")}</span>
                     </div>
                 </div>
+            {:else if round.reveal?.winnerName}
+                <div class="verdict-banner neutral">
+                    <div class="verdict-icon">
+                        <Zap size={22} />
+                    </div>
+                    <div class="verdict-copy">
+                        <strong>
+                            {t("player.answeredFirst", {
+                                name: round.reveal.winnerName,
+                            })}
+                        </strong>
+                        <span>0p</span>
+                    </div>
+                </div>
             {:else}
                 <div class="verdict-banner neutral">
                     <div class="verdict-icon">
@@ -1219,7 +1235,7 @@
                 </div>
             {/if}
 
-            {#if round.reveal?.winnerName && revealOutcome !== "correct"}
+            {#if round.reveal?.winnerName && revealOutcome !== "correct" && revealOutcome !== "timeout"}
                 <div class="winner-note">
                     <Zap size={13} />
                     <span>

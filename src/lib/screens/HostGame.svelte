@@ -138,10 +138,11 @@
     let totalRounds = $derived(settings.totalRounds ?? 10);
     let gameMode = $derived(settings.gameMode ?? "classic");
     let choiceCount = $derived(
-        Math.min(16, Math.max(4, settings.choiceCount ?? 4)),
+        Math.min(22, Math.max(4, settings.choiceCount ?? 4)),
     );
     let choicePlayStyle = $derived(settings.choicePlayStyle ?? "steps");
     let reverseInput = $derived(settings.reverseInput ?? "choices");
+    let raceInput = $derived(settings.raceInput ?? "search");
     let bluffDuration = $derived(settings.bluffDuration ?? 15);
     let yearDuration = $derived(settings.yearDuration ?? 15);
     let raceRule = $derived(settings.raceRule ?? "ranked");
@@ -151,7 +152,8 @@
 
     let isChoiceMode = $derived(
         gameMode === "multipleChoice" ||
-            (gameMode === "reverse" && reverseInput === "choices"),
+            (gameMode === "reverse" && reverseInput === "choices") ||
+            (gameMode === "race" && raceInput === "choices"),
     );
     let isStepBasedMode = $derived(
         gameMode === "classic" ||
@@ -476,7 +478,7 @@
                 }
             }, 900);
         } else if (
-            ((gameMode === "race" && raceRule === "ranked") ||
+            (gameMode === "race" ||
                 gameMode === "reverse" ||
                 (gameMode === "multipleChoice" &&
                     choicePlayStyle === "full30")) &&
@@ -487,6 +489,25 @@
                 handleReveal();
             }, 900);
         }
+    });
+
+    // Auto-reveal in Race + Multiple Choice once every player is locked out
+    $effect(() => {
+        if (
+            !round ||
+            isLoadingTrack ||
+            phase !== "guessing" ||
+            gameMode !== "race" ||
+            !isChoiceMode ||
+            !allActed
+        ) {
+            return;
+        }
+
+        clearTimeout(autoAdvanceTimer);
+        autoAdvanceTimer = setTimeout(() => {
+            handleReveal();
+        }, 900);
     });
 
     // Auto-Play: Ranked Race / Reverse Race / Full-30s Choice auto-starts next song
@@ -648,7 +669,9 @@
                 cacheTrackMeta(pick.query, candidate.title, candidate.artist);
 
                 if (gameMode === "yearGuess") {
-                    const year = await resolveTrackReleaseYear(candidate);
+                    const year =
+                        pickedEntry?.year ??
+                        (await resolveTrackReleaseYear(candidate));
                     if (!year && attempt < 4) continue;
                     track = {
                         ...candidate,
@@ -1142,7 +1165,9 @@
                         <span>
                             {raceRule === "first"
                                 ? t("settings.firstWins")
-                                : t("host.race")}
+                                : t("host.race")}{raceInput === "choices"
+                                ? ` (${round.choices?.length ?? choiceCount})`
+                                : ""}
                         </span>
                     </span>
                 {:else if gameMode === "reverse"}
