@@ -1,3 +1,5 @@
+const HAPTIC_MS = 4;
+
 function vibrate(pattern) {
     if (
         typeof navigator !== "undefined" &&
@@ -12,25 +14,25 @@ function vibrate(pattern) {
 }
 
 export function hapticTap() {
-    vibrate(6);
+    vibrate(HAPTIC_MS);
 }
 
 export function hapticSelect() {
-    vibrate(10);
+    vibrate(HAPTIC_MS);
 }
 
 export function hapticConfirm() {
-    vibrate([10, 30, 14]);
+    vibrate(HAPTIC_MS);
 }
 
 export function hapticSuccess() {
-    vibrate([10, 35, 16]);
+    vibrate(HAPTIC_MS);
 }
 
 export function hapticWarning() {
-    vibrate([14, 30, 14]);
+    vibrate(HAPTIC_MS);
 }
 
 export function hapticError() {
-    vibrate([18, 35, 18]);
+    vibrate(HAPTIC_MS);
 }

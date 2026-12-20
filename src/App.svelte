@@ -254,13 +254,13 @@
   });
 
   async function handleHostRoom() {
+    hapticConfirm();
     errorMsg = "";
     isLoading = true;
     try {
       const code = await createRoom(myId, loadSavedSettings());
       role = "host";
       roomCode = code;
-      hapticConfirm();
     } catch (err) {
       errorMsg = t("error.createFailed");
       hapticError();
@@ -287,6 +287,8 @@
       hapticError();
       return;
     }
+
+    hapticConfirm();
     isLoading = true;
     try {
       const joinedCode = await joinRoom(cleanCode, myId, cleanName);
@@ -294,7 +296,6 @@
       hostNameInput = cleanName;
       role = "player";
       roomCode = joinedCode;
-      hapticConfirm();
     } catch (err) {
       errorMsg =
         err?.message === "Room not found!"
@@ -313,6 +314,7 @@
       hapticError();
       return;
     }
+    hapticConfirm();
     await joinRoom(roomCode, myId, cleanName);
     localStorage.setItem("dg_player_name", cleanName);
     playerNameInput = cleanName;
@@ -322,7 +324,6 @@
       myId,
       playerName: cleanName,
     });
-    hapticConfirm();
   }
 
   async function handleKickPlayer(targetId) {
