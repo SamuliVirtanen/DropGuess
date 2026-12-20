@@ -98,6 +98,20 @@
         return isClassicIos || isIpadOs;
     }
 
+    function getDefaultVolume() {
+        if (typeof navigator === "undefined") return 0.25;
+        const ua = navigator.userAgent || "";
+        const isMobileOrTablet =
+            /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(
+                ua,
+            ) ||
+            (navigator.platform === "MacIntel" &&
+                (navigator.maxTouchPoints ?? 0) > 1) ||
+            (typeof window !== "undefined" &&
+                window.matchMedia?.("(pointer: coarse)")?.matches);
+        return isMobileOrTablet ? 0.75 : 0.25;
+    }
+
     let currentTrack = $state(
         JSON.parse(localStorage.getItem(trackKey) || "null"),
     );
@@ -122,10 +136,11 @@
             localStorage.getItem("dg_hide_ios_tip") !== "1",
     );
 
+    const defaultVol = getDefaultVolume();
     const savedVol = parseFloat(localStorage.getItem("dg_volume"));
-    let volume = $state(Number.isFinite(savedVol) ? savedVol : 0.8);
+    let volume = $state(Number.isFinite(savedVol) ? savedVol : defaultVol);
     let lastNonZeroVolume = $state(
-        Number.isFinite(savedVol) && savedVol > 0 ? savedVol : 0.8,
+        Number.isFinite(savedVol) && savedVol > 0 ? savedVol : defaultVol,
     );
 
     const evaluatedSubmissions = new Set();
@@ -577,7 +592,7 @@
             lastNonZeroVolume = volume;
             volume = 0;
         } else {
-            volume = lastNonZeroVolume > 0 ? lastNonZeroVolume : 0.8;
+            volume = lastNonZeroVolume > 0 ? lastNonZeroVolume : defaultVol;
         }
         localStorage.setItem("dg_volume", String(volume));
         setVolume(volume);
