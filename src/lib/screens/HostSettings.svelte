@@ -29,6 +29,7 @@
 
     const CHOICE_COUNTS = [4, 6, 8, 10, 12, 14, 16, 18, 20, 22];
     const CLIP_DURATIONS = [8, 15, 30];
+    const REPLAY_DELAYS = [0, 2, 5, 8, 10];
 
     const GAME_MODES = [
         { id: "classic", icon: Clock },
@@ -55,6 +56,7 @@
     let matchRule = $derived(settings?.matchRule ?? "exact");
     let totalRounds = $derived(settings?.totalRounds ?? 10);
     let autoAdvance = $derived(Boolean(settings?.autoAdvance));
+    let autoReplayDelay = $derived(settings?.autoReplayDelay ?? 5);
     let remoteAudio = $derived(Boolean(settings?.remoteAudio));
     let turnBased = $derived(
         gameMode !== "bluff" && Boolean(settings?.turnBased),
@@ -577,6 +579,36 @@
                     <span>{t("settings.autoPlay")}</span>
                 </button>
             </div>
+
+            {#if autoAdvance}
+                <div class="sub-group">
+                    <div class="label-row">
+                        <span class="block-label">
+                            {t("settings.replayDelay")}
+                        </span>
+                        <span class="sub-hint">
+                            {autoReplayDelay === 0
+                                ? t("settings.instant")
+                                : `${autoReplayDelay}s`}
+                        </span>
+                    </div>
+                    <div class="segmented five-col">
+                        {#each REPLAY_DELAYS as secs}
+                            <button
+                                type="button"
+                                class="seg-btn"
+                                class:selected={autoReplayDelay === secs}
+                                onclick={() =>
+                                    applyWithHaptic({ autoReplayDelay: secs })}
+                            >
+                                {secs === 0
+                                    ? t("settings.instant")
+                                    : `${secs}s`}
+                            </button>
+                        {/each}
+                    </div>
+                </div>
+            {/if}
         </div>
     {:else}
         <div class="pool-section">
@@ -604,11 +636,7 @@
                             class="filter-pill"
                             class:selected={selectedRegions.includes(opt.id)}
                             onclick={() =>
-                                toggleFilter(
-                                    "regions",
-                                    selectedRegions,
-                                    opt.id,
-                                )}
+                                toggleFilter("regions", selectedRegions, opt.id)}
                         >
                             {t(opt.labelKey)}
                         </button>
@@ -672,11 +700,7 @@
                             class="filter-pill"
                             class:selected={selectedDecades.includes(opt.id)}
                             onclick={() =>
-                                toggleFilter(
-                                    "decades",
-                                    selectedDecades,
-                                    opt.id,
-                                )}
+                                toggleFilter("decades", selectedDecades, opt.id)}
                         >
                             {t(opt.labelKey)}
                         </button>
@@ -901,6 +925,10 @@
 
     .segmented.four-col {
         grid-template-columns: repeat(4, 1fr);
+    }
+
+    .segmented.five-col {
+        grid-template-columns: repeat(5, 1fr);
     }
 
     .segmented.choice-grid {

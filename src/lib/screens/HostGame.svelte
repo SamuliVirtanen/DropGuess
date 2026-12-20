@@ -147,6 +147,9 @@
     let yearDuration = $derived(settings.yearDuration ?? 15);
     let raceRule = $derived(settings.raceRule ?? "ranked");
     let autoAdvance = $derived(Boolean(settings.autoAdvance));
+    let autoReplayDelay = $derived(
+        Math.min(10, Math.max(0, settings.autoReplayDelay ?? 5)),
+    );
     let remoteAudio = $derived(Boolean(settings.remoteAudio));
     let matchRule = $derived(settings.matchRule ?? "exact");
 
@@ -409,7 +412,7 @@
 
             if (exact) {
                 if (gameMode === "race" && raceRule === "first") {
-                    handleReveal(pid);
+                    handleReveal(pid, { silent: true });
                     return;
                 }
 
@@ -448,12 +451,12 @@
                 clearTimeout(autoReplayTimer);
                 clearTimeout(autoAdvanceTimer);
                 autoAdvanceTimer = setTimeout(() => {
-                    handleStartBluffVoting();
+                    handleStartBluffVoting({ silent: true });
                 }, 900);
             } else if (phase === "voting" && allActed) {
                 clearTimeout(autoAdvanceTimer);
                 autoAdvanceTimer = setTimeout(() => {
-                    handleReveal();
+                    handleReveal(null, { silent: true });
                 }, 900);
             }
             return;
@@ -465,16 +468,16 @@
             clearTimeout(autoReplayTimer);
             clearTimeout(autoAdvanceTimer);
             autoAdvanceTimer = setTimeout(() => {
-                handleReveal();
+                handleReveal(null, { silent: true });
             }, 900);
         } else if (isStepBasedMode && allActed) {
             clearTimeout(autoReplayTimer);
             clearTimeout(autoAdvanceTimer);
             autoAdvanceTimer = setTimeout(() => {
                 if (allAnsweredCorrectly) {
-                    handleReveal();
+                    handleReveal(null, { silent: true });
                 } else {
-                    handleNextSnippet();
+                    handleNextSnippet({ silent: true });
                 }
             }, 900);
         } else if (
@@ -486,7 +489,7 @@
         ) {
             clearTimeout(autoAdvanceTimer);
             autoAdvanceTimer = setTimeout(() => {
-                handleReveal();
+                handleReveal(null, { silent: true });
             }, 900);
         }
     });
@@ -506,7 +509,7 @@
 
         clearTimeout(autoAdvanceTimer);
         autoAdvanceTimer = setTimeout(() => {
-            handleReveal();
+            handleReveal(null, { silent: true });
         }, 900);
     });
 
@@ -527,7 +530,7 @@
 
         clearTimeout(autoNextSongTimer);
         autoNextSongTimer = setTimeout(() => {
-            handleNextRound();
+            handleNextRound({ silent: true });
         }, 12000);
 
         return () => clearTimeout(autoNextSongTimer);
@@ -553,9 +556,9 @@
                         !isPlayingClip &&
                         !isLoadingTrack
                     ) {
-                        handleReplay();
+                        handleReplay({ silent: true });
                     }
-                }, 5000);
+                }, autoReplayDelay * 1000);
             }
         }, seconds * 1000);
     }
@@ -732,9 +735,9 @@
         }
     }
 
-    async function handleStartBluffVoting() {
+    async function handleStartBluffVoting({ silent = false } = {}) {
         if (!currentTrack) return;
-        hapticSelect();
+        if (!silent) hapticSelect();
         clearTimeout(autoReplayTimer);
         clearTimeout(autoAdvanceTimer);
 
@@ -792,8 +795,8 @@
         await startBluffVoting(roomCode, shuffleArray(options));
     }
 
-    async function handleNextRound() {
-        hapticSelect();
+    async function handleNextRound({ silent = false } = {}) {
+        if (!silent) hapticSelect();
         if (!round) {
             await loadAndStartRound(1, 0);
             return;
@@ -819,8 +822,8 @@
         await loadAndStartRound(round?.roundNumber ?? 1, currentTurnIndex);
     }
 
-    async function handleReplay() {
-        hapticSelect();
+    async function handleReplay({ silent = false } = {}) {
+        if (!silent) hapticSelect();
         enableWakeLock();
         if (await ensureAudioLoaded()) {
             await triggerReplay(roomCode);
@@ -828,17 +831,17 @@
         }
     }
 
-    async function handleNextSnippet() {
+    async function handleNextSnippet({ silent = false } = {}) {
         enableWakeLock();
         clearTimeout(autoReplayTimer);
         clearTimeout(autoAdvanceTimer);
 
         if (allAnsweredCorrectly || snippetIndex >= BREAKPOINTS.length - 1) {
-            await handleReveal();
+            await handleReveal(null, { silent });
             return;
         }
 
-        hapticSelect();
+        if (!silent) hapticSelect();
 
         const preserved = {};
         for (const [pid, g] of Object.entries(guesses)) {
@@ -870,9 +873,9 @@
         }
     }
 
-    async function handleReveal(firstWinnerId = null) {
+    async function handleReveal(firstWinnerId = null, { silent = false } = {}) {
         if (!currentTrack) return;
-        hapticSelect();
+        if (!silent) hapticSelect();
         clearAllTimers();
         isPlayingClip = false;
 

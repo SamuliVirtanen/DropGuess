@@ -61,6 +61,8 @@ export default {
     "settings.autoPlay": "Automaattinen",
     "settings.manualHint": "Isäntä etenee vaiheittain",
     "settings.autoPlayHint": "Etenee automaattisesti",
+    "settings.replayDelay": "Toistoviive",
+    "settings.instant": "Heti",
     "settings.region": "Alue",
     "settings.genres": "Genret",
     "settings.decades": "Vuosikymmenet",

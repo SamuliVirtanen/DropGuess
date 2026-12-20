@@ -41,6 +41,7 @@ export const DEFAULT_SETTINGS = {
     yearDuration: 15,
     raceRule: "ranked",
     autoAdvance: false,
+    autoReplayDelay: 5,
     turnBased: false,
     remoteAudio: false,
     matchRule: "exact",

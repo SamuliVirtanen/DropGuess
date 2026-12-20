@@ -61,6 +61,8 @@ export default {
     "settings.autoPlay": "Auto-Play",
     "settings.manualHint": "Host advances steps",
     "settings.autoPlayHint": "Advances automatically",
+    "settings.replayDelay": "Replay Delay",
+    "settings.instant": "Instant",
     "settings.region": "Region",
     "settings.genres": "Genres",
     "settings.decades": "Decades",
