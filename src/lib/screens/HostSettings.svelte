@@ -46,6 +46,9 @@
     let activeTab = $state("mode"); // 'mode' | 'rules' | 'songs'
 
     let gameMode = $derived(settings?.gameMode ?? "classic");
+    let activeModeObj = $derived(
+        GAME_MODES.find((m) => m.id === gameMode) ?? GAME_MODES[0],
+    );
     let choiceCount = $derived(settings?.choiceCount ?? 4);
     let choicePlayStyle = $derived(settings?.choicePlayStyle ?? "steps");
     let reverseInput = $derived(settings?.reverseInput ?? "choices");
@@ -171,6 +174,18 @@
     </div>
 
     {#if activeTab === "mode"}
+        <!-- Active Mode Explanation (above selection grid) -->
+        {@const ActiveIcon = activeModeObj.icon}
+        <div class="mode-desc-card">
+            <div class="mode-desc-icon">
+                <ActiveIcon size={18} />
+            </div>
+            <div class="mode-desc-copy">
+                <strong>{t(`mode.${gameMode}.title`)}</strong>
+                <p>{t(`mode.${gameMode}.desc`)}</p>
+            </div>
+        </div>
+
         <!-- Compact 2-Column Mode Grid -->
         <div class="mode-grid">
             {#each GAME_MODES as mode (mode.id)}
@@ -192,8 +207,6 @@
                 </button>
             {/each}
         </div>
-
-        <p class="mode-desc-banner">{t(`mode.${gameMode}.desc`)}</p>
 
         <!-- Contextual Mode Rules -->
         <div class="mode-rules-box">
@@ -226,11 +239,11 @@
 
                 <div class="sub-group">
                     <span class="block-label">{t("settings.songOptions")}</span>
-                    <div class="segmented choice-grid">
+                    <div class="choice-chip-grid">
                         {#each CHOICE_COUNTS as count}
                             <button
                                 type="button"
-                                class="seg-btn"
+                                class="choice-chip"
                                 class:selected={choiceCount === count}
                                 onclick={() =>
                                     applyWithHaptic({ choiceCount: count })}
@@ -270,11 +283,11 @@
                         <span class="block-label">
                             {t("settings.songOptions")}
                         </span>
-                        <div class="segmented choice-grid">
+                        <div class="choice-chip-grid">
                             {#each CHOICE_COUNTS as count}
                                 <button
                                     type="button"
-                                    class="seg-btn"
+                                    class="choice-chip"
                                     class:selected={choiceCount === count}
                                     onclick={() =>
                                         applyWithHaptic({ choiceCount: count })}
@@ -414,11 +427,11 @@
                         <span class="block-label">
                             {t("settings.songOptions")}
                         </span>
-                        <div class="segmented choice-grid">
+                        <div class="choice-chip-grid">
                             {#each CHOICE_COUNTS as count}
                                 <button
                                     type="button"
-                                    class="seg-btn"
+                                    class="choice-chip"
                                     class:selected={choiceCount === count}
                                     onclick={() =>
                                         applyWithHaptic({ choiceCount: count })}
@@ -581,7 +594,7 @@
             </div>
 
             {#if autoAdvance}
-                <div class="sub-group">
+                <div class="sub-menu">
                     <div class="label-row">
                         <span class="block-label">
                             {t("settings.replayDelay")}
@@ -636,7 +649,11 @@
                             class="filter-pill"
                             class:selected={selectedRegions.includes(opt.id)}
                             onclick={() =>
-                                toggleFilter("regions", selectedRegions, opt.id)}
+                                toggleFilter(
+                                    "regions",
+                                    selectedRegions,
+                                    opt.id,
+                                )}
                         >
                             {t(opt.labelKey)}
                         </button>
@@ -700,7 +717,11 @@
                             class="filter-pill"
                             class:selected={selectedDecades.includes(opt.id)}
                             onclick={() =>
-                                toggleFilter("decades", selectedDecades, opt.id)}
+                                toggleFilter(
+                                    "decades",
+                                    selectedDecades,
+                                    opt.id,
+                                )}
                         >
                             {t(opt.labelKey)}
                         </button>
@@ -776,6 +797,55 @@
         color: #facc15;
     }
 
+    .mode-desc-card {
+        display: flex;
+        align-items: flex-start;
+        gap: 0.65rem;
+        padding: 0.72rem 0.85rem;
+        border-radius: 12px;
+        background: linear-gradient(
+            135deg,
+            rgba(56, 189, 248, 0.14),
+            rgba(56, 189, 248, 0.05)
+        );
+        border: 1px solid rgba(56, 189, 248, 0.38);
+    }
+
+    .mode-desc-icon {
+        width: 32px;
+        height: 32px;
+        border-radius: 9px;
+        background: rgba(56, 189, 248, 0.2);
+        color: var(--accent);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        flex-shrink: 0;
+        margin-top: 0.05rem;
+    }
+
+    .mode-desc-copy {
+        display: flex;
+        flex-direction: column;
+        gap: 0.16rem;
+        min-width: 0;
+    }
+
+    .mode-desc-copy strong {
+        font-size: 0.86rem;
+        font-weight: 800;
+        color: var(--text);
+        line-height: 1.2;
+    }
+
+    .mode-desc-copy p {
+        margin: 0;
+        font-size: 0.8rem;
+        color: var(--text);
+        opacity: 0.88;
+        line-height: 1.38;
+    }
+
     .mode-grid {
         display: grid;
         grid-template-columns: repeat(2, 1fr);
@@ -843,22 +913,26 @@
         color: var(--accent);
     }
 
-    .mode-desc-banner {
-        margin: 0;
-        font-size: 0.78rem;
-        color: var(--muted);
-        line-height: 1.35;
-        padding: 0.45rem 0.7rem;
-        border-radius: 10px;
-        background: rgba(56, 189, 248, 0.07);
-        border: 1px solid rgba(56, 189, 248, 0.18);
-    }
-
     .settings-block,
     .sub-group {
         display: flex;
         flex-direction: column;
         gap: 0.42rem;
+    }
+
+    .sub-menu {
+        display: flex;
+        flex-direction: column;
+        gap: 0.45rem;
+        margin-top: 0.15rem;
+        margin-left: 0.45rem;
+        padding: 0.65rem 0.75rem;
+        border-left: 2px solid rgba(56, 189, 248, 0.55);
+        border-top: 1px solid var(--border);
+        border-right: 1px solid var(--border);
+        border-bottom: 1px solid var(--border);
+        border-radius: 0 11px 11px 0;
+        background: rgba(7, 11, 20, 0.42);
     }
 
     .label-row {
@@ -931,8 +1005,44 @@
         grid-template-columns: repeat(5, 1fr);
     }
 
-    .segmented.choice-grid {
+    .choice-chip-grid {
+        display: grid;
         grid-template-columns: repeat(5, 1fr);
+        gap: 0.4rem;
+    }
+
+    .choice-chip {
+        min-height: 38px;
+        padding: 0.35rem 0.25rem;
+        border-radius: 10px;
+        border: 1px solid var(--border);
+        background: var(--surface-2);
+        color: var(--text);
+        font-size: 0.84rem;
+        font-weight: 700;
+        font-variant-numeric: tabular-nums;
+        cursor: pointer;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+        transition:
+            transform 0.1s ease,
+            background-color 0.14s ease,
+            border-color 0.14s ease,
+            color 0.14s ease,
+            box-shadow 0.14s ease;
+    }
+
+    .choice-chip:hover {
+        border-color: rgba(148, 163, 184, 0.42);
+    }
+
+    .choice-chip.selected {
+        background: rgba(56, 189, 248, 0.2);
+        border-color: rgba(56, 189, 248, 0.7);
+        color: var(--accent);
+        box-shadow: 0 0 0 1px rgba(56, 189, 248, 0.25);
     }
 
     .seg-btn {

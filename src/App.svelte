@@ -434,7 +434,7 @@
           }}
         >
           <LogOut size={14} />
-          <span>{roomCode}</span>
+          <span>{t("app.leave")}</span>
         </button>
       {/if}
     </div>
@@ -510,11 +510,20 @@
         <QrCode {roomCode} size={136} />
       </div>
 
-      <div class="players-section">
-        <div class="section-title">
-          <Users size={14} />
-          <h3>{t("lobby.players")} ({connectedPlayers.length})</h3>
+      <div
+        class="players-section"
+        class:has-players={connectedPlayers.length > 0}
+      >
+        <div class="players-header">
+          <div class="section-title">
+            <Users size={15} />
+            <h3>{t("lobby.players")}</h3>
+          </div>
+          <span class="player-count-pill">
+            {connectedPlayers.length}
+          </span>
         </div>
+
         {#if connectedPlayers.length === 0}
           <p class="empty">{t("lobby.waitingPlayers")}</p>
         {:else}
@@ -526,7 +535,7 @@
                 transition:scale={{ duration: 180 }}
               >
                 <span class="dot"></span>
-                <span>{player.name}</span>
+                <span class="player-name">{player.name}</span>
                 {#if player.id === myId}
                   <span class="you-tag">{t("game.you")}</span>
                 {:else if role === "host"}
@@ -757,15 +766,15 @@
   .leave-pill {
     display: inline-flex;
     align-items: center;
-    gap: 0.4rem;
-    padding: 0.42rem 0.78rem;
+    gap: 0.38rem;
+    padding: 0.42rem 0.82rem;
     border-radius: 999px;
     border: 1px solid rgba(239, 68, 68, 0.42);
     background: rgba(239, 68, 68, 0.14);
     color: #f87171;
     font-size: 0.8rem;
     font-weight: 700;
-    letter-spacing: 0.06em;
+    letter-spacing: 0.01em;
     cursor: pointer;
     -webkit-tap-highlight-color: transparent;
     transition:
@@ -926,25 +935,70 @@
   .players-section {
     display: flex;
     flex-direction: column;
-    gap: 0.6rem;
+    gap: 0.7rem;
+    padding: 0.85rem 0.95rem;
+    border-radius: 14px;
+    background: rgba(7, 11, 20, 0.58);
+    border: 1px solid var(--border);
+  }
+
+  .players-section.has-players {
+    border-color: rgba(56, 189, 248, 0.28);
+    background: linear-gradient(
+      180deg,
+      rgba(56, 189, 248, 0.06),
+      rgba(7, 11, 20, 0.58)
+    );
+  }
+
+  .players-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
   }
 
   .section-title {
     display: flex;
     align-items: center;
     gap: 0.45rem;
-    color: var(--muted);
+    color: var(--text);
   }
 
   .section-title h3 {
     margin: 0;
-    font-size: 0.76rem;
-    font-weight: 700;
+    font-size: 0.8rem;
+    font-weight: 800;
     text-transform: uppercase;
     letter-spacing: 0.08em;
   }
 
-  .empty,
+  .player-count-pill {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 24px;
+    height: 22px;
+    padding: 0 0.5rem;
+    border-radius: 999px;
+    background: rgba(56, 189, 248, 0.16);
+    border: 1px solid rgba(56, 189, 248, 0.38);
+    color: var(--accent);
+    font-size: 0.76rem;
+    font-weight: 800;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .empty {
+    margin: 0;
+    padding: 0.65rem 0.75rem;
+    border-radius: 10px;
+    border: 1px dashed rgba(148, 163, 184, 0.28);
+    color: var(--muted);
+    font-size: 0.85rem;
+    text-align: center;
+  }
+
   .waiting-msg {
     margin: 0;
     color: var(--muted);
@@ -958,37 +1012,44 @@
     margin: 0;
     display: flex;
     flex-wrap: wrap;
-    gap: 0.45rem;
+    gap: 0.5rem;
   }
 
   .player-chip {
     display: inline-flex;
     align-items: center;
-    gap: 0.45rem;
-    padding: 0.4rem 0.75rem;
+    gap: 0.48rem;
+    padding: 0.48rem 0.82rem;
     border-radius: 999px;
-    background: rgba(7, 11, 20, 0.72);
-    border: 1px solid var(--border);
-    font-size: 0.86rem;
-    font-weight: 600;
+    background: var(--surface-2);
+    border: 1px solid rgba(148, 163, 184, 0.28);
+    color: var(--text);
+    font-size: 0.9rem;
+    font-weight: 700;
   }
 
   .player-chip.is-me {
-    border-color: rgba(56, 189, 248, 0.6);
-    background: rgba(56, 189, 248, 0.14);
+    border-color: rgba(56, 189, 248, 0.65);
+    background: rgba(56, 189, 248, 0.16);
+  }
+
+  .player-name {
+    line-height: 1.15;
   }
 
   .dot {
-    width: 7px;
-    height: 7px;
+    width: 8px;
+    height: 8px;
     border-radius: 50%;
     background: #4ade80;
+    box-shadow: 0 0 8px rgba(74, 222, 128, 0.7);
+    flex-shrink: 0;
   }
 
   .you-tag {
     display: inline-flex;
     align-items: center;
-    padding: 0.1rem 0.45rem;
+    padding: 0.12rem 0.45rem;
     border-radius: 999px;
     background: rgba(56, 189, 248, 0.22);
     border: 1px solid rgba(56, 189, 248, 0.45);
@@ -999,17 +1060,23 @@
   }
 
   .kick-btn {
+    width: 20px;
+    height: 20px;
+    border-radius: 50%;
     border: none;
-    background: transparent;
+    background: rgba(148, 163, 184, 0.14);
     color: var(--muted);
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    padding: 0.1rem;
+    padding: 0;
     cursor: pointer;
+    flex-shrink: 0;
   }
 
+  .kick-btn:hover,
   .kick-btn:active {
+    background: rgba(239, 68, 68, 0.2);
     color: #f87171;
   }
 
