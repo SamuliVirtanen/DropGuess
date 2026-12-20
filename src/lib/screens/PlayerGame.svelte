@@ -1,5 +1,6 @@
 <script>
-    import { fade, scale } from "svelte/transition";
+    import { fade, scale, fly } from "svelte/transition";
+    import { cubicOut } from "svelte/easing";
     import {
         CheckCircle2,
         Lock,
@@ -447,7 +448,7 @@
     }
 </script>
 
-<section class="card" in:fade={{ duration: 150 }}>
+<section class="card" in:fly={{ y: 8, duration: 180, easing: cubicOut }}>
     {#if shouldPlayRemoteAudio}
         <VolumeBar
             {volume}
@@ -473,449 +474,110 @@
             <p>{t("lobby.waitingHost")}</p>
         </div>
     {:else if phase === "bluffing"}
-        <div class="header-row">
-            <span class="round-tag">#{round.roundNumber}</span>
-            <div class="header-badges">
-                <span class="badge choice-badge">
-                    <EyeOff size={12} />
-                    <span>{t("player.writeBluff")}</span>
-                </span>
-                <span class="badge">+500p / +250p</span>
-            </div>
-        </div>
-
-        {#if myGuess?.status === "bluff_locked" || myGuess?.status === "locked"}
-            <div class="locked-box" in:scale={{ duration: 160, start: 0.96 }}>
-                <Lock size={18} class="lock-icon" />
-                <div class="locked-copy">
-                    <strong>{t("player.bluffLocked")}</strong>
-                    <p>
-                        {myGuess.title}{myGuess.artist
-                            ? ` — ${myGuess.artist}`
-                            : ""}
-                    </p>
-                </div>
-                <button
-                    type="button"
-                    class="change-btn"
-                    onclick={handleUnlockGuess}
-                    disabled={isUnlocking}
-                >
-                    <RotateCcw size={13} />
-                    <span>{t("player.change")}</span>
-                </button>
-            </div>
-        {:else if myGuess?.status === "skipped"}
+        {#key `${turnResetKey}_bluffing`}
             <div
-                class="locked-box muted"
-                in:scale={{ duration: 160, start: 0.96 }}
+                class="phase-stage"
+                in:fly={{ y: 10, duration: 190, easing: cubicOut }}
             >
-                <MinusCircle size={18} />
-                <div class="locked-copy">
-                    <strong>{t("player.bluffSkipped")}</strong>
-                    <p>{t("player.canStillVote")}</p>
-                </div>
-            </div>
-        {:else}
-            {#if myGuess?.status === "too_real"}
-                <div
-                    class="bluff-notice"
-                    in:scale={{ duration: 150, start: 0.96 }}
-                >
-                    <Sparkles size={18} />
-                    <div>
-                        <strong>{t("player.tooRealTitle")}</strong>
-                        <span>
-                            {t("player.tooRealDesc", {
-                                title: myGuess.rejectedTitle ?? "",
-                            })}
-                        </span>
-                    </div>
-                </div>
-            {:else if myGuess?.status === "duplicate_bluff"}
-                <div
-                    class="bluff-notice"
-                    in:scale={{ duration: 150, start: 0.96 }}
-                >
-                    <Sparkles size={18} />
-                    <div>
-                        <strong>{t("player.dupBluffTitle")}</strong>
-                        <span>
-                            {t("player.dupBluffDesc", {
-                                title: myGuess.rejectedTitle ?? "",
-                            })}
-                        </span>
-                    </div>
-                </div>
-            {:else}
-                <p class="bluff-prompt">{t("player.bluffPrompt")}</p>
-            {/if}
-
-            <SongSearch
-                placeholder={t("player.searchFake")}
-                resetKey={turnResetKey}
-                onSelect={selectTrack}
-                onFocusChange={(v) => (isSearchResultsVisible = v)}
-            />
-
-            <button
-                class="btn secondary skip-btn"
-                onclick={() => {
-                    hapticTap();
-                    showSkipConfirm = true;
-                }}
-            >
-                <MinusCircle size={15} />
-                <span>{t("player.skipBluff")}</span>
-            </button>
-        {/if}
-
-        {#if showProgress}
-            <PlayerStatusList
-                mode="bluffing"
-                {players}
-                {guesses}
-                {myId}
-                topBorder={true}
-                mobileHidden={isSearchResultsVisible}
-            />
-        {/if}
-    {:else if phase === "voting"}
-        <div class="header-row">
-            <span class="round-tag">#{round.roundNumber}</span>
-            <span class="badge choice-badge">
-                <Vote size={12} />
-                <span>{t("player.spotReal")}</span>
-            </span>
-        </div>
-
-        {#if myVote?.optionId}
-            <div class="locked-box" in:scale={{ duration: 160, start: 0.96 }}>
-                <Lock size={18} class="lock-icon" />
-                <div class="locked-copy">
-                    <strong>{t("player.voteLocked")}</strong>
-                    <p>
-                        {votedOption?.title ??
-                            t("player.selected")}{votedOption?.artist
-                            ? ` — ${votedOption.artist}`
-                            : ""}
-                    </p>
-                </div>
-                <button
-                    type="button"
-                    class="change-btn"
-                    onclick={handleUnlockVote}
-                    disabled={isUnlocking}
-                >
-                    <RotateCcw size={13} />
-                    <span>{t("player.change")}</span>
-                </button>
-            </div>
-        {:else}
-            <ChoiceList
-                options={bluffOptions}
-                showArtists={true}
-                ownAuthorId={myId}
-                onSelect={handleVoteOption}
-            />
-        {/if}
-
-        {#if showProgress}
-            <PlayerStatusList
-                title={t("host.votes")}
-                mode="voting"
-                {players}
-                {votes}
-                {myId}
-                topBorder={true}
-            />
-        {/if}
-    {:else if phase === "guessing"}
-        {#if myGuess?.status === "correct" && myGuess?.reveal && isMyTurn}
-            <div class="reveal" in:scale={{ duration: 200, start: 0.95 }}>
-                <div class="verdict-banner correct">
-                    <div class="verdict-icon">
-                        <CheckCircle2 size={24} />
-                    </div>
-                    <div class="verdict-copy">
-                        <strong>
-                            {t("player.correct")}{myGuess.rank
-                                ? ` (#${myGuess.rank})`
-                                : ""}
-                        </strong>
-                        <span>
-                            {t("player.plusPoints", {
-                                points: myGuess.pointsEarned ?? 0,
-                            })}
-                        </span>
-                    </div>
-                </div>
-
-                {#if showProgress && isChoiceMode}
-                    <PlayerStatusList
-                        mode="guessing"
-                        {players}
-                        {guesses}
-                        {myId}
-                        {isTurnBased}
-                        {activePlayerId}
-                    />
-                {/if}
-
-                {#if myGuess.reveal.albumArt}
-                    <AlbumCover
-                        src={myGuess.reveal.albumArt}
-                        fallback={myGuess.reveal.albumArtFallback}
-                        size={172}
-                    />
-                {/if}
-
-                <h2>{myGuess.reveal.title}</h2>
-                <p class="artist">{myGuess.reveal.artist}</p>
-                <p class="sub-wait">{t("player.waitingReveal")}</p>
-            </div>
-        {:else}
-            <div class="header-row">
-                <span class="round-tag">
-                    {#if isTurnBased}
-                        R{round.roundNumber} • {(round.turnIndex ?? 0) +
-                            1}/{round.turnTotal ?? players.length}
-                    {:else}
-                        #{round.roundNumber}
-                    {/if}
-                </span>
-                <div class="header-badges">
-                    {#if gameMode === "race"}
-                        <span class="badge race-badge">
-                            <Zap size={12} />
-                            <span>
-                                {raceRule === "first"
-                                    ? t("settings.firstWins")
-                                    : t("host.race")}
-                            </span>
-                        </span>
-                    {:else if gameMode === "reverse"}
-                        <span class="badge reverse-badge">
-                            <Rewind size={12} />
-                            <span>
-                                {reverseInput === "choices"
-                                    ? t("player.reverse")
-                                    : t("host.reverseRace")}
-                            </span>
-                        </span>
-                    {:else if gameMode === "multipleChoice" && choicePlayStyle === "full30"}
+                <div class="header-row">
+                    <span class="round-tag">#{round.roundNumber}</span>
+                    <div class="header-badges">
                         <span class="badge choice-badge">
-                            <ListChecks size={12} />
-                            <span>{t("player.easy30")}</span>
+                            <EyeOff size={12} />
+                            <span>{t("player.writeBluff")}</span>
                         </span>
-                    {:else if gameMode === "yearGuess"}
-                        <span class="badge year-badge">
-                            <Calendar size={12} />
-                            <span>{t("mode.yearGuess.tag")}</span>
-                        </span>
-                    {:else}
-                        {#if gameMode === "multipleChoice"}
-                            <span class="badge choice-badge">
-                                <ListChecks size={12} />
-                                <span>{t("player.easy")}</span>
-                            </span>
-                        {:else if gameMode === "lowpass"}
-                            <span class="badge lowpass-badge">
-                                <Volume1 size={12} />
-                                <span>{LOWPASS_LABELS[snippetIndex]}</span>
-                            </span>
-                        {/if}
-                        <span class="badge">{POINTS[snippetIndex]}p</span>
-                    {/if}
+                        <span class="badge">+500p / +250p</span>
+                    </div>
                 </div>
-            </div>
 
-            {#if showProgress}
-                {#if gameMode === "lowpass"}
-                    <div class="filter-steps">
-                        {#each LOWPASS_LABELS as label, idx}
-                            <div
-                                class="filter-step"
-                                class:passed={idx < snippetIndex}
-                                class:current={idx === snippetIndex}
-                            >
-                                <span>{label}</span>
-                            </div>
-                        {/each}
-                    </div>
-                {:else if isStepBasedMode}
-                    <SnippetProgress
-                        breakpoints={BREAKPOINTS}
-                        {snippetIndex}
-                        playTrigger={round?.playTrigger ?? 0}
-                    />
-                {:else if isRaceStyleMode}
-                    <div class="race-timer">
-                        <div class="race-track">
-                            {#key round?.playTrigger}
-                                <div
-                                    class="race-fill"
-                                    class:reverse-fill={gameMode === "reverse"}
-                                ></div>
-                            {/key}
-                        </div>
-                        <span class="race-time">{raceSecondsLeft}s</span>
-                    </div>
-                {/if}
-            {/if}
-
-            {#if isTurnBased && !isMyTurn}
-                <div class="spectator-box" in:fade={{ duration: 150 }}>
-                    <span class="spectator-eyebrow">
-                        {t("settings.turnBased")}
-                    </span>
-                    <h3>
-                        {activePlayerName
-                            ? t("game.playerTurn", { name: activePlayerName })
-                            : t("player.waitingTurn")}
-                    </h3>
-                    <p>
-                        {#if activePlayerGuess?.status === "correct"}
-                            {t("player.turnGotRight", {
-                                points: activePlayerGuess.pointsEarned ?? 0,
-                            })}
-                        {:else if activePlayerGuess?.status === "locked"}
-                            {t("player.turnLocked")}
-                        {:else if activePlayerGuess?.status === "wrong_locked"}
-                            {t("player.turnMissed")}
-                        {:else if activePlayerGuess?.status === "skipped"}
-                            {t("player.turnSkipped")}
-                        {:else}
-                            {t("player.turnListening")}
-                        {/if}
-                    </p>
-                </div>
-            {:else}
-                {#if isTurnBased && isMyTurn}
-                    <div class="your-turn-pill">
-                        <span>{t("game.yourTurn")}</span>
-                    </div>
-                {/if}
-
-                {#if myGuess?.status === "locked"}
+                {#if myGuess?.status === "bluff_locked" || myGuess?.status === "locked"}
                     <div
                         class="locked-box"
-                        in:scale={{ duration: 160, start: 0.96 }}
+                        in:scale={{
+                            duration: 160,
+                            start: 0.96,
+                            easing: cubicOut,
+                        }}
                     >
                         <Lock size={18} class="lock-icon" />
                         <div class="locked-copy">
-                            <strong>
-                                {isRaceStyleMode
-                                    ? t("player.checking")
-                                    : t("player.lockedIn")}
-                            </strong>
+                            <strong>{t("player.bluffLocked")}</strong>
                             <p>
-                                {#if gameMode === "yearGuess" && typeof myGuess.year === "number"}
-                                    {t("player.releaseYearVal", {
-                                        year: myGuess.year,
-                                    })}
-                                {:else}
-                                    {myGuess.title}{myGuess.artist
-                                        ? ` — ${myGuess.artist}`
-                                        : ""}
-                                {/if}
+                                {myGuess.title}{myGuess.artist
+                                    ? ` — ${myGuess.artist}`
+                                    : ""}
                             </p>
                         </div>
-                        {#if isStepBasedMode || gameMode === "yearGuess"}
-                            <button
-                                type="button"
-                                class="change-btn"
-                                onclick={handleUnlockGuess}
-                                disabled={isUnlocking}
-                            >
-                                <RotateCcw size={13} />
-                                <span>{t("player.change")}</span>
-                            </button>
-                        {/if}
+                        <button
+                            type="button"
+                            class="change-btn"
+                            onclick={handleUnlockGuess}
+                            disabled={isUnlocking}
+                        >
+                            <RotateCcw size={13} />
+                            <span>{t("player.change")}</span>
+                        </button>
                     </div>
                 {:else if myGuess?.status === "skipped"}
                     <div
                         class="locked-box muted"
-                        in:scale={{ duration: 160, start: 0.96 }}
+                        in:scale={{
+                            duration: 160,
+                            start: 0.96,
+                            easing: cubicOut,
+                        }}
                     >
                         <MinusCircle size={18} />
                         <div class="locked-copy">
-                            <strong>{t("player.skipped")}</strong>
-                            <p>{t("player.waitingNextRound")}</p>
+                            <strong>{t("player.bluffSkipped")}</strong>
+                            <p>{t("player.canStillVote")}</p>
                         </div>
                     </div>
-                {:else if myGuess?.status === "wrong_locked"}
-                    <div
-                        class="verdict-banner wrong"
-                        in:scale={{ duration: 160, start: 0.96 }}
-                    >
-                        <div class="verdict-icon">
-                            <XCircle size={22} />
-                        </div>
-                        <div class="verdict-copy">
-                            <strong>{t("player.wrongZero")}</strong>
-                            <span>
-                                {myGuess.title}{myGuess.artist
-                                    ? ` — ${myGuess.artist}`
-                                    : ""} • {t("player.waitingRevealShort")}
-                            </span>
-                        </div>
-                    </div>
-                {:else if gameMode === "yearGuess"}
-                    <YearPicker
-                        resetKey={turnResetKey}
-                        onSubmit={lockInYearGuess}
-                    />
-
-                    <button
-                        class="btn secondary skip-btn"
-                        onclick={() => {
-                            hapticTap();
-                            showSkipConfirm = true;
-                        }}
-                    >
-                        <MinusCircle size={15} />
-                        <span>{t("game.skip")}</span>
-                    </button>
-                {:else if isChoiceMode}
-                    <ChoiceList
-                        options={choices}
-                        showArtists={showChoiceArtists}
-                        compact={choices.length > 8}
-                        onSelect={selectChoice}
-                    />
-
-                    <button
-                        class="btn secondary skip-btn"
-                        onclick={() => {
-                            hapticTap();
-                            showSkipConfirm = true;
-                        }}
-                    >
-                        <MinusCircle size={15} />
-                        <span>{t("game.skip")}</span>
-                    </button>
                 {:else}
-                    {#if myGuess?.status === "wrong" && isRaceStyleMode}
-                        {#key myGuess.wrongAt ?? myGuess.submittedAt}
-                            <div class="wrong-alert">
-                                <XCircle size={20} />
-                                <div class="wrong-copy">
-                                    <strong>{t("player.wrongTryAgain")}</strong>
-                                    {#if myGuess.title}
-                                        <span>
-                                            {myGuess.title}{myGuess.artist
-                                                ? ` — ${myGuess.artist}`
-                                                : ""}
-                                        </span>
-                                    {/if}
-                                </div>
+                    {#if myGuess?.status === "too_real"}
+                        <div
+                            class="bluff-notice"
+                            in:scale={{
+                                duration: 150,
+                                start: 0.96,
+                                easing: cubicOut,
+                            }}
+                        >
+                            <Sparkles size={18} />
+                            <div>
+                                <strong>{t("player.tooRealTitle")}</strong>
+                                <span>
+                                    {t("player.tooRealDesc", {
+                                        title: myGuess.rejectedTitle ?? "",
+                                    })}
+                                </span>
                             </div>
-                        {/key}
+                        </div>
+                    {:else if myGuess?.status === "duplicate_bluff"}
+                        <div
+                            class="bluff-notice"
+                            in:scale={{
+                                duration: 150,
+                                start: 0.96,
+                                easing: cubicOut,
+                            }}
+                        >
+                            <Sparkles size={18} />
+                            <div>
+                                <strong>{t("player.dupBluffTitle")}</strong>
+                                <span>
+                                    {t("player.dupBluffDesc", {
+                                        title: myGuess.rejectedTitle ?? "",
+                                    })}
+                                </span>
+                            </div>
+                        </div>
+                    {:else}
+                        <p class="bluff-prompt">{t("player.bluffPrompt")}</p>
                     {/if}
 
                     <SongSearch
-                        placeholder={t("player.searchPlaceholder")}
+                        placeholder={t("player.searchFake")}
                         resetKey={turnResetKey}
                         onSelect={selectTrack}
                         onFocusChange={(v) => (isSearchResultsVisible = v)}
@@ -929,26 +591,446 @@
                         }}
                     >
                         <MinusCircle size={15} />
-                        <span>{t("game.skip")}</span>
+                        <span>{t("player.skipBluff")}</span>
                     </button>
                 {/if}
-            {/if}
-        {/if}
 
-        {#if showProgress && !(myGuess?.status === "correct" && myGuess?.reveal && isChoiceMode && isMyTurn)}
-            <PlayerStatusList
-                mode="guessing"
-                {players}
-                {guesses}
-                {myId}
-                {isTurnBased}
-                {activePlayerId}
-                topBorder={true}
-                mobileHidden={isSearchResultsVisible}
-            />
-        {/if}
+                {#if showProgress}
+                    <PlayerStatusList
+                        mode="bluffing"
+                        {players}
+                        {guesses}
+                        {myId}
+                        topBorder={true}
+                        mobileHidden={isSearchResultsVisible}
+                    />
+                {/if}
+            </div>
+        {/key}
+    {:else if phase === "voting"}
+        {#key `${turnResetKey}_voting`}
+            <div
+                class="phase-stage"
+                in:fly={{ y: 10, duration: 190, easing: cubicOut }}
+            >
+                <div class="header-row">
+                    <span class="round-tag">#{round.roundNumber}</span>
+                    <span class="badge choice-badge">
+                        <Vote size={12} />
+                        <span>{t("player.spotReal")}</span>
+                    </span>
+                </div>
+
+                {#if myVote?.optionId}
+                    <div
+                        class="locked-box"
+                        in:scale={{
+                            duration: 160,
+                            start: 0.96,
+                            easing: cubicOut,
+                        }}
+                    >
+                        <Lock size={18} class="lock-icon" />
+                        <div class="locked-copy">
+                            <strong>{t("player.voteLocked")}</strong>
+                            <p>
+                                {votedOption?.title ??
+                                    t("player.selected")}{votedOption?.artist
+                                    ? ` — ${votedOption.artist}`
+                                    : ""}
+                            </p>
+                        </div>
+                        <button
+                            type="button"
+                            class="change-btn"
+                            onclick={handleUnlockVote}
+                            disabled={isUnlocking}
+                        >
+                            <RotateCcw size={13} />
+                            <span>{t("player.change")}</span>
+                        </button>
+                    </div>
+                {:else}
+                    <ChoiceList
+                        options={bluffOptions}
+                        showArtists={true}
+                        ownAuthorId={myId}
+                        onSelect={handleVoteOption}
+                    />
+                {/if}
+
+                {#if showProgress}
+                    <PlayerStatusList
+                        title={t("host.votes")}
+                        mode="voting"
+                        {players}
+                        {votes}
+                        {myId}
+                        topBorder={true}
+                    />
+                {/if}
+            </div>
+        {/key}
+    {:else if phase === "guessing"}
+        {#key `${turnResetKey}_guessing`}
+            <div
+                class="phase-stage"
+                in:fly={{ y: 10, duration: 190, easing: cubicOut }}
+            >
+                {#if myGuess?.status === "correct" && myGuess?.reveal && isMyTurn}
+                    <div
+                        class="reveal"
+                        in:scale={{
+                            duration: 190,
+                            start: 0.96,
+                            easing: cubicOut,
+                        }}
+                    >
+                        <div class="verdict-banner correct">
+                            <div class="verdict-icon">
+                                <CheckCircle2 size={24} />
+                            </div>
+                            <div class="verdict-copy">
+                                <strong>
+                                    {t("player.correct")}{myGuess.rank
+                                        ? ` (#${myGuess.rank})`
+                                        : ""}
+                                </strong>
+                                <span>
+                                    {t("player.plusPoints", {
+                                        points: myGuess.pointsEarned ?? 0,
+                                    })}
+                                </span>
+                            </div>
+                        </div>
+
+                        {#if showProgress && isChoiceMode}
+                            <PlayerStatusList
+                                mode="guessing"
+                                {players}
+                                {guesses}
+                                {myId}
+                                {isTurnBased}
+                                {activePlayerId}
+                            />
+                        {/if}
+
+                        {#if myGuess.reveal.albumArt}
+                            <AlbumCover
+                                src={myGuess.reveal.albumArt}
+                                fallback={myGuess.reveal.albumArtFallback}
+                                size={172}
+                            />
+                        {/if}
+
+                        <h2>{myGuess.reveal.title}</h2>
+                        <p class="artist">{myGuess.reveal.artist}</p>
+                        <p class="sub-wait">{t("player.waitingReveal")}</p>
+                    </div>
+                {:else}
+                    <div class="header-row">
+                        <span class="round-tag">
+                            {#if isTurnBased}
+                                R{round.roundNumber} • {(round.turnIndex ?? 0) +
+                                    1}/{round.turnTotal ?? players.length}
+                            {:else}
+                                #{round.roundNumber}
+                            {/if}
+                        </span>
+                        <div class="header-badges">
+                            {#if gameMode === "race"}
+                                <span class="badge race-badge">
+                                    <Zap size={12} />
+                                    <span>
+                                        {raceRule === "first"
+                                            ? t("settings.firstWins")
+                                            : t("host.race")}
+                                    </span>
+                                </span>
+                            {:else if gameMode === "reverse"}
+                                <span class="badge reverse-badge">
+                                    <Rewind size={12} />
+                                    <span>
+                                        {reverseInput === "choices"
+                                            ? t("player.reverse")
+                                            : t("host.reverseRace")}
+                                    </span>
+                                </span>
+                            {:else if gameMode === "multipleChoice" && choicePlayStyle === "full30"}
+                                <span class="badge choice-badge">
+                                    <ListChecks size={12} />
+                                    <span>{t("player.easy30")}</span>
+                                </span>
+                            {:else if gameMode === "yearGuess"}
+                                <span class="badge year-badge">
+                                    <Calendar size={12} />
+                                    <span>{t("mode.yearGuess.tag")}</span>
+                                </span>
+                            {:else}
+                                {#if gameMode === "multipleChoice"}
+                                    <span class="badge choice-badge">
+                                        <ListChecks size={12} />
+                                        <span>{t("player.easy")}</span>
+                                    </span>
+                                {:else if gameMode === "lowpass"}
+                                    <span class="badge lowpass-badge">
+                                        <Volume1 size={12} />
+                                        <span>
+                                            {LOWPASS_LABELS[snippetIndex]}
+                                        </span>
+                                    </span>
+                                {/if}
+                                <span class="badge">
+                                    {POINTS[snippetIndex]}p
+                                </span>
+                            {/if}
+                        </div>
+                    </div>
+
+                    {#if showProgress}
+                        {#if gameMode === "lowpass"}
+                            <div class="filter-steps">
+                                {#each LOWPASS_LABELS as label, idx}
+                                    <div
+                                        class="filter-step"
+                                        class:passed={idx < snippetIndex}
+                                        class:current={idx === snippetIndex}
+                                    >
+                                        <span>{label}</span>
+                                    </div>
+                                {/each}
+                            </div>
+                        {:else if isStepBasedMode}
+                            <SnippetProgress
+                                breakpoints={BREAKPOINTS}
+                                {snippetIndex}
+                                playTrigger={round?.playTrigger ?? 0}
+                            />
+                        {:else if isRaceStyleMode}
+                            <div class="race-timer">
+                                <div class="race-track">
+                                    {#key round?.playTrigger}
+                                        <div
+                                            class="race-fill"
+                                            class:reverse-fill={gameMode ===
+                                                "reverse"}
+                                        ></div>
+                                    {/key}
+                                </div>
+                                <span class="race-time">
+                                    {raceSecondsLeft}s
+                                </span>
+                            </div>
+                        {/if}
+                    {/if}
+
+                    {#if isTurnBased && !isMyTurn}
+                        <div class="spectator-box" in:fade={{ duration: 150 }}>
+                            <span class="spectator-eyebrow">
+                                {t("settings.turnBased")}
+                            </span>
+                            <h3>
+                                {activePlayerName
+                                    ? t("game.playerTurn", {
+                                          name: activePlayerName,
+                                      })
+                                    : t("player.waitingTurn")}
+                            </h3>
+                            <p>
+                                {#if activePlayerGuess?.status === "correct"}
+                                    {t("player.turnGotRight", {
+                                        points:
+                                            activePlayerGuess.pointsEarned ?? 0,
+                                    })}
+                                {:else if activePlayerGuess?.status === "locked"}
+                                    {t("player.turnLocked")}
+                                {:else if activePlayerGuess?.status === "wrong_locked"}
+                                    {t("player.turnMissed")}
+                                {:else if activePlayerGuess?.status === "skipped"}
+                                    {t("player.turnSkipped")}
+                                {:else}
+                                    {t("player.turnListening")}
+                                {/if}
+                            </p>
+                        </div>
+                    {:else}
+                        {#if isTurnBased && isMyTurn}
+                            <div class="your-turn-pill">
+                                <span>{t("game.yourTurn")}</span>
+                            </div>
+                        {/if}
+
+                        {#if myGuess?.status === "locked"}
+                            <div
+                                class="locked-box"
+                                in:scale={{
+                                    duration: 160,
+                                    start: 0.96,
+                                    easing: cubicOut,
+                                }}
+                            >
+                                <Lock size={18} class="lock-icon" />
+                                <div class="locked-copy">
+                                    <strong>
+                                        {isRaceStyleMode
+                                            ? t("player.checking")
+                                            : t("player.lockedIn")}
+                                    </strong>
+                                    <p>
+                                        {#if gameMode === "yearGuess" && typeof myGuess.year === "number"}
+                                            {t("player.releaseYearVal", {
+                                                year: myGuess.year,
+                                            })}
+                                        {:else}
+                                            {myGuess.title}{myGuess.artist
+                                                ? ` — ${myGuess.artist}`
+                                                : ""}
+                                        {/if}
+                                    </p>
+                                </div>
+                                {#if isStepBasedMode || gameMode === "yearGuess"}
+                                    <button
+                                        type="button"
+                                        class="change-btn"
+                                        onclick={handleUnlockGuess}
+                                        disabled={isUnlocking}
+                                    >
+                                        <RotateCcw size={13} />
+                                        <span>{t("player.change")}</span>
+                                    </button>
+                                {/if}
+                            </div>
+                        {:else if myGuess?.status === "skipped"}
+                            <div
+                                class="locked-box muted"
+                                in:scale={{
+                                    duration: 160,
+                                    start: 0.96,
+                                    easing: cubicOut,
+                                }}
+                            >
+                                <MinusCircle size={18} />
+                                <div class="locked-copy">
+                                    <strong>{t("player.skipped")}</strong>
+                                    <p>{t("player.waitingNextRound")}</p>
+                                </div>
+                            </div>
+                        {:else if myGuess?.status === "wrong_locked"}
+                            <div
+                                class="verdict-banner wrong"
+                                in:scale={{
+                                    duration: 160,
+                                    start: 0.96,
+                                    easing: cubicOut,
+                                }}
+                            >
+                                <div class="verdict-icon">
+                                    <XCircle size={22} />
+                                </div>
+                                <div class="verdict-copy">
+                                    <strong>{t("player.wrongZero")}</strong>
+                                    <span>
+                                        {myGuess.title}{myGuess.artist
+                                            ? ` — ${myGuess.artist}`
+                                            : ""} • {t(
+                                            "player.waitingRevealShort",
+                                        )}
+                                    </span>
+                                </div>
+                            </div>
+                        {:else if gameMode === "yearGuess"}
+                            <YearPicker
+                                resetKey={turnResetKey}
+                                onSubmit={lockInYearGuess}
+                            />
+
+                            <button
+                                class="btn secondary skip-btn"
+                                onclick={() => {
+                                    hapticTap();
+                                    showSkipConfirm = true;
+                                }}
+                            >
+                                <MinusCircle size={15} />
+                                <span>{t("game.skip")}</span>
+                            </button>
+                        {:else if isChoiceMode}
+                            <ChoiceList
+                                options={choices}
+                                showArtists={showChoiceArtists}
+                                compact={choices.length > 8}
+                                onSelect={selectChoice}
+                            />
+
+                            <button
+                                class="btn secondary skip-btn"
+                                onclick={() => {
+                                    hapticTap();
+                                    showSkipConfirm = true;
+                                }}
+                            >
+                                <MinusCircle size={15} />
+                                <span>{t("game.skip")}</span>
+                            </button>
+                        {:else}
+                            {#if myGuess?.status === "wrong" && isRaceStyleMode}
+                                {#key myGuess.wrongAt ?? myGuess.submittedAt}
+                                    <div class="wrong-alert">
+                                        <XCircle size={20} />
+                                        <div class="wrong-copy">
+                                            <strong>
+                                                {t("player.wrongTryAgain")}
+                                            </strong>
+                                            {#if myGuess.title}
+                                                <span>
+                                                    {myGuess.title}{myGuess.artist
+                                                        ? ` — ${myGuess.artist}`
+                                                        : ""}
+                                                </span>
+                                            {/if}
+                                        </div>
+                                    </div>
+                                {/key}
+                            {/if}
+
+                            <SongSearch
+                                placeholder={t("player.searchPlaceholder")}
+                                resetKey={turnResetKey}
+                                onSelect={selectTrack}
+                                onFocusChange={(v) =>
+                                    (isSearchResultsVisible = v)}
+                            />
+
+                            <button
+                                class="btn secondary skip-btn"
+                                onclick={() => {
+                                    hapticTap();
+                                    showSkipConfirm = true;
+                                }}
+                            >
+                                <MinusCircle size={15} />
+                                <span>{t("game.skip")}</span>
+                            </button>
+                        {/if}
+                    {/if}
+                {/if}
+
+                {#if showProgress && !(myGuess?.status === "correct" && myGuess?.reveal && isChoiceMode && isMyTurn)}
+                    <PlayerStatusList
+                        mode="guessing"
+                        {players}
+                        {guesses}
+                        {myId}
+                        {isTurnBased}
+                        {activePlayerId}
+                        topBorder={true}
+                        mobileHidden={isSearchResultsVisible}
+                    />
+                {/if}
+            </div>
+        {/key}
     {:else if phase === "revealing"}
-        <div class="reveal" in:fade={{ duration: 200 }}>
+        <div class="reveal" in:fly={{ y: 12, duration: 200, easing: cubicOut }}>
             {#if isTurnBased && !isMyTurn}
                 <div class="verdict-banner neutral">
                     <div class="verdict-copy">
@@ -981,7 +1063,11 @@
                 {#if revealOutcome === "correct"}
                     <div
                         class="verdict-banner correct"
-                        in:scale={{ duration: 200, start: 0.95 }}
+                        in:scale={{
+                            duration: 190,
+                            start: 0.96,
+                            easing: cubicOut,
+                        }}
                     >
                         <div class="verdict-icon">
                             <CheckCircle2 size={24} />
@@ -1002,7 +1088,11 @@
                 {:else if revealOutcome === "partial"}
                     <div
                         class="verdict-banner partial"
-                        in:scale={{ duration: 200, start: 0.95 }}
+                        in:scale={{
+                            duration: 190,
+                            start: 0.96,
+                            easing: cubicOut,
+                        }}
                     >
                         <div class="verdict-icon">
                             <Sparkles size={24} />
@@ -1028,7 +1118,11 @@
                 {:else if revealOutcome === "wrong"}
                     <div
                         class="verdict-banner wrong"
-                        in:scale={{ duration: 200, start: 0.95 }}
+                        in:scale={{
+                            duration: 190,
+                            start: 0.96,
+                            easing: cubicOut,
+                        }}
                     >
                         <div class="verdict-icon">
                             <XCircle size={24} />
@@ -1068,7 +1162,11 @@
                             : (myGuess.pointsEarned ?? 0) > 0
                               ? 'partial'
                               : 'wrong'}"
-                        in:scale={{ duration: 200, start: 0.95 }}
+                        in:scale={{
+                            duration: 190,
+                            start: 0.96,
+                            easing: cubicOut,
+                        }}
                     >
                         <div class="verdict-icon">
                             <Calendar size={24} />
@@ -1138,7 +1236,11 @@
             {:else if revealOutcome === "correct"}
                 <div
                     class="verdict-banner correct"
-                    in:scale={{ duration: 200, start: 0.95 }}
+                    in:scale={{
+                        duration: 190,
+                        start: 0.96,
+                        easing: cubicOut,
+                    }}
                 >
                     <div class="verdict-icon">
                         <CheckCircle2 size={24} />
@@ -1159,7 +1261,11 @@
             {:else if revealOutcome === "partial"}
                 <div
                     class="verdict-banner partial"
-                    in:scale={{ duration: 200, start: 0.95 }}
+                    in:scale={{
+                        duration: 190,
+                        start: 0.96,
+                        easing: cubicOut,
+                    }}
                 >
                     <div class="verdict-icon">
                         <CheckCircle2 size={24} />
@@ -1183,7 +1289,11 @@
             {:else if revealOutcome === "wrong"}
                 <div
                     class="verdict-banner wrong"
-                    in:scale={{ duration: 200, start: 0.95 }}
+                    in:scale={{
+                        duration: 190,
+                        start: 0.96,
+                        easing: cubicOut,
+                    }}
                 >
                     <div class="verdict-icon">
                         <XCircle size={24} />
@@ -1356,6 +1466,12 @@
 </section>
 
 <style>
+    .phase-stage {
+        display: flex;
+        flex-direction: column;
+        gap: 1rem;
+    }
+
     .unlock-audio-btn {
         width: 100%;
         display: inline-flex;

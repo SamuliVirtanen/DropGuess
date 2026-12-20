@@ -1,5 +1,6 @@
 <script>
-    import { fade } from "svelte/transition";
+    import { fade, fly } from "svelte/transition";
+    import { cubicOut } from "svelte/easing";
     import {
         Volume1,
         RotateCcw,
@@ -963,7 +964,7 @@
     }
 </script>
 
-<section class="card" in:fade={{ duration: 150 }}>
+<section class="card" in:fly={{ y: 8, duration: 180, easing: cubicOut }}>
     {#if phase === "revealing" && round?.reveal?.albumArt}
         <div
             class="reveal-glow"
@@ -1041,350 +1042,372 @@
             </button>
         </div>
     {:else if phase === "bluffing" || phase === "voting"}
-        <div class="round-header">
-            <div class="round-left">
-                <span class="round-label">
-                    {round.roundNumber} / {totalRounds}
-                </span>
-                {#if isPlayingClip}
-                    <span
-                        class="vinyl-indicator"
-                        aria-label={t("game.playingAudio")}
-                    >
-                        <span class="vinyl-pulse"></span>
-                        <Disc3 size={16} class="vinyl-disc" />
-                    </span>
-                {/if}
-            </div>
-            <div class="header-badges">
-                <span class="badge bluff-badge">
-                    {#if phase === "bluffing"}
-                        <EyeOff size={12} />
-                        <span>{t("host.writeBluffs")}</span>
-                    {:else}
-                        <Vote size={12} />
-                        <span>{t("host.voting")}</span>
-                    {/if}
-                </span>
-            </div>
-        </div>
-
-        {#if phase === "bluffing"}
-            <div class="controls">
-                <button
-                    class="btn secondary"
-                    onclick={handleReplay}
-                    disabled={isLoadingTrack}
-                >
-                    <RotateCcw size={16} />
-                    <span>{t("host.replaySecs", { secs: bluffDuration })}</span>
-                </button>
-                <button
-                    class="btn primary"
-                    onclick={requestStartBluffVoting}
-                    disabled={isLoadingTrack}
-                >
-                    <Vote size={16} />
-                    <span>{t("host.startVoting")}</span>
-                </button>
-            </div>
-
-            <button
-                class="btn secondary compact"
-                onclick={() => {
-                    hapticTap();
-                    pendingAction = "newSong";
-                }}
-                disabled={isLoadingTrack}
+        {#key `${round.roundNumber}_${phase}`}
+            <div
+                class="phase-stage"
+                in:fly={{ y: 10, duration: 190, easing: cubicOut }}
             >
-                <Shuffle size={15} />
-                <span>{t("host.newSong")}</span>
-            </button>
-
-            <PlayerStatusList
-                title={t("host.bluffs")}
-                mode="bluffing"
-                {players}
-                {guesses}
-                {myId}
-                showScore={true}
-            />
-        {:else}
-            <div class="controls">
-                <button
-                    class="btn secondary"
-                    onclick={handleReplay}
-                    disabled={isLoadingTrack}
-                >
-                    <RotateCcw size={16} />
-                    <span>{t("host.replay")}</span>
-                </button>
-                <button
-                    class="btn primary"
-                    onclick={requestReveal}
-                    disabled={isLoadingTrack}
-                >
-                    <Eye size={16} />
-                    <span>{t("host.reveal")}</span>
-                </button>
-            </div>
-
-            <PlayerStatusList
-                title={t("host.votes")}
-                mode="voting"
-                {players}
-                {votes}
-                {myId}
-                showScore={true}
-            />
-        {/if}
-    {:else if phase === "guessing"}
-        <div class="round-header">
-            <div class="round-left">
-                <span class="round-label">
-                    {isTurnBased
-                        ? t("host.roundTurnLabel", {
-                              round: round.roundNumber,
-                              total: totalRounds,
-                              turn: currentTurnIndex + 1,
-                              turnTotal: currentTurnTotal,
-                          })
-                        : `${round.roundNumber} / ${totalRounds}`}
-                </span>
-                {#if isPlayingClip}
-                    <span
-                        class="vinyl-indicator"
-                        aria-label={t("game.playingAudio")}
-                    >
-                        <span class="vinyl-pulse"></span>
-                        <Disc3 size={16} class="vinyl-disc" />
-                    </span>
-                {/if}
-            </div>
-            <div class="header-badges">
-                {#if gameMode === "race"}
-                    <span class="badge race-badge">
-                        <Zap size={12} />
-                        <span>
-                            {raceRule === "first"
-                                ? t("settings.firstWins")
-                                : t("host.race")}{raceInput === "choices"
-                                ? ` (${round.choices?.length ?? choiceCount})`
-                                : ""}
+                <div class="round-header">
+                    <div class="round-left">
+                        <span class="round-label">
+                            {round.roundNumber} / {totalRounds}
                         </span>
-                    </span>
-                {:else if gameMode === "reverse"}
-                    <span class="badge reverse-badge">
-                        <Rewind size={12} />
-                        <span>
-                            {reverseInput === "choices"
-                                ? t("host.reverseChoices", {
-                                      count:
-                                          round.choices?.length ?? choiceCount,
-                                  })
-                                : t("host.reverseRace")}
+                        {#if isPlayingClip}
+                            <span
+                                class="vinyl-indicator"
+                                aria-label={t("game.playingAudio")}
+                            >
+                                <span class="vinyl-pulse"></span>
+                                <Disc3 size={16} class="vinyl-disc" />
+                            </span>
+                        {/if}
+                    </div>
+                    <div class="header-badges">
+                        <span class="badge bluff-badge">
+                            {#if phase === "bluffing"}
+                                <EyeOff size={12} />
+                                <span>{t("host.writeBluffs")}</span>
+                            {:else}
+                                <Vote size={12} />
+                                <span>{t("host.voting")}</span>
+                            {/if}
                         </span>
-                    </span>
-                {:else if gameMode === "multipleChoice" && choicePlayStyle === "full30"}
-                    <span class="badge choice-badge">
-                        <ListChecks size={12} />
-                        <span>
-                            30s ({round.choices?.length ?? choiceCount})
-                        </span>
-                    </span>
-                {:else if gameMode === "yearGuess"}
-                    <span class="badge year-badge">
-                        <Calendar size={12} />
-                        <span>{t("mode.yearGuess.tag")}</span>
-                    </span>
-                {:else}
-                    {#if gameMode === "multipleChoice"}
-                        <span class="badge choice-badge">
-                            <ListChecks size={12} />
-                            <span>{round.choices?.length ?? choiceCount}</span>
-                        </span>
-                    {:else if gameMode === "lowpass"}
-                        <span class="badge lowpass-badge">
-                            <Volume1 size={12} />
-                            <span>{LOWPASS_LABELS[snippetIndex]}</span>
-                        </span>
-                    {/if}
-                    <span class="badge">{POINTS[snippetIndex]}p</span>
-                {/if}
-            </div>
-        </div>
+                    </div>
+                </div>
 
-        {#if isTurnBased && activePlayerName}
-            <div class="turn-banner">
-                <span>{t("game.currentTurn")}</span>
-                <strong>{activePlayerName}</strong>
-            </div>
-        {/if}
-
-        {#if gameMode === "yearGuess"}
-            <div class="controls">
-                <button
-                    class="btn secondary"
-                    onclick={handleReplay}
-                    disabled={isLoadingTrack}
-                >
-                    <RotateCcw size={16} />
-                    <span>{t("host.replaySecs", { secs: yearDuration })}</span>
-                </button>
-                <button
-                    class="btn primary"
-                    onclick={requestReveal}
-                    disabled={isLoadingTrack}
-                >
-                    <Eye size={16} />
-                    <span>{t("host.reveal")}</span>
-                </button>
-            </div>
-
-            <button
-                class="btn secondary compact"
-                onclick={() => {
-                    hapticTap();
-                    pendingAction = "newSong";
-                }}
-                disabled={isLoadingTrack}
-            >
-                <Shuffle size={15} />
-                <span>{t("host.newSong")}</span>
-            </button>
-        {:else if isStepBasedMode}
-            {#if gameMode === "lowpass"}
-                <div class="filter-steps">
-                    {#each LOWPASS_LABELS as label, idx}
-                        <div
-                            class="filter-step"
-                            class:passed={idx < snippetIndex}
-                            class:current={idx === snippetIndex}
+                {#if phase === "bluffing"}
+                    <div class="controls">
+                        <button
+                            class="btn secondary"
+                            onclick={handleReplay}
+                            disabled={isLoadingTrack}
                         >
-                            <span>{label}</span>
-                        </div>
-                    {/each}
-                </div>
-            {:else}
-                <SnippetProgress
-                    breakpoints={BREAKPOINTS}
-                    {snippetIndex}
-                    playTrigger={round?.playTrigger ?? 0}
-                />
-            {/if}
+                            <RotateCcw size={16} />
+                            <span>
+                                {t("host.replaySecs", { secs: bluffDuration })}
+                            </span>
+                        </button>
+                        <button
+                            class="btn primary"
+                            onclick={requestStartBluffVoting}
+                            disabled={isLoadingTrack}
+                        >
+                            <Vote size={16} />
+                            <span>{t("host.startVoting")}</span>
+                        </button>
+                    </div>
 
-            <div class="controls">
-                <button
-                    class="btn secondary"
-                    onclick={handleReplay}
-                    disabled={isLoadingTrack}
-                >
-                    <RotateCcw size={16} />
-                    <span>{t("host.replay")}</span>
-                </button>
-                <button
-                    class="btn primary"
-                    onclick={requestNextSnippet}
-                    disabled={isLoadingTrack}
-                >
-                    {#if allAnsweredCorrectly || snippetIndex >= BREAKPOINTS.length - 1}
-                        <Eye size={16} />
-                        <span>{t("host.reveal")}</span>
-                    {:else if gameMode === "lowpass"}
-                        <SkipForward size={16} />
-                        <span>
-                            {t("host.clearer", {
-                                label: LOWPASS_LABELS[snippetIndex + 1],
-                            })}
-                        </span>
-                    {:else}
-                        <SkipForward size={16} />
-                        <span>
-                            {t("host.nextSecs", {
-                                secs: BREAKPOINTS[snippetIndex + 1],
-                            })}
-                        </span>
-                    {/if}
-                </button>
-            </div>
+                    <button
+                        class="btn secondary compact"
+                        onclick={() => {
+                            hapticTap();
+                            pendingAction = "newSong";
+                        }}
+                        disabled={isLoadingTrack}
+                    >
+                        <Shuffle size={15} />
+                        <span>{t("host.newSong")}</span>
+                    </button>
 
-            <div class="sub-controls">
-                <button
-                    class="btn secondary compact"
-                    onclick={requestReveal}
-                    disabled={isLoadingTrack}
-                >
-                    <Eye size={15} />
-                    <span>{t("host.reveal")}</span>
-                </button>
-                <button
-                    class="btn secondary compact"
-                    onclick={() => {
-                        hapticTap();
-                        pendingAction = "newSong";
-                    }}
-                    disabled={isLoadingTrack}
-                >
-                    <Shuffle size={15} />
-                    <span>{t("host.newSong")}</span>
-                </button>
-            </div>
-        {:else}
-            <div class="race-timer">
-                <div class="race-track">
-                    {#key round?.playTrigger}
-                        <div
-                            class="race-fill"
-                            class:reverse-fill={gameMode === "reverse"}
-                        ></div>
-                    {/key}
-                </div>
-                <span class="race-time">{raceSecondsLeft}s</span>
-            </div>
+                    <PlayerStatusList
+                        title={t("host.bluffs")}
+                        mode="bluffing"
+                        {players}
+                        {guesses}
+                        {myId}
+                        showScore={true}
+                    />
+                {:else}
+                    <div class="controls">
+                        <button
+                            class="btn secondary"
+                            onclick={handleReplay}
+                            disabled={isLoadingTrack}
+                        >
+                            <RotateCcw size={16} />
+                            <span>{t("host.replay")}</span>
+                        </button>
+                        <button
+                            class="btn primary"
+                            onclick={requestReveal}
+                            disabled={isLoadingTrack}
+                        >
+                            <Eye size={16} />
+                            <span>{t("host.reveal")}</span>
+                        </button>
+                    </div>
 
-            <div class="controls">
-                <button
-                    class="btn secondary"
-                    onclick={handleReplay}
-                    disabled={isLoadingTrack}
-                >
-                    <RotateCcw size={16} />
-                    <span>{t("host.restart")}</span>
-                </button>
-                <button
-                    class="btn primary"
-                    onclick={requestReveal}
-                    disabled={isLoadingTrack}
-                >
-                    <Eye size={16} />
-                    <span>{t("host.reveal")}</span>
-                </button>
+                    <PlayerStatusList
+                        title={t("host.votes")}
+                        mode="voting"
+                        {players}
+                        {votes}
+                        {myId}
+                        showScore={true}
+                    />
+                {/if}
             </div>
-
-            <button
-                class="btn secondary compact"
-                onclick={() => {
-                    hapticTap();
-                    pendingAction = "newSong";
-                }}
-                disabled={isLoadingTrack}
+        {/key}
+    {:else if phase === "guessing"}
+        {#key `${round.roundNumber}_${currentTurnIndex}`}
+            <div
+                class="phase-stage"
+                in:fly={{ y: 10, duration: 190, easing: cubicOut }}
             >
-                <Shuffle size={15} />
-                <span>{t("host.newSong")}</span>
-            </button>
-        {/if}
+                <div class="round-header">
+                    <div class="round-left">
+                        <span class="round-label">
+                            {isTurnBased
+                                ? t("host.roundTurnLabel", {
+                                      round: round.roundNumber,
+                                      total: totalRounds,
+                                      turn: currentTurnIndex + 1,
+                                      turnTotal: currentTurnTotal,
+                                  })
+                                : `${round.roundNumber} / ${totalRounds}`}
+                        </span>
+                        {#if isPlayingClip}
+                            <span
+                                class="vinyl-indicator"
+                                aria-label={t("game.playingAudio")}
+                            >
+                                <span class="vinyl-pulse"></span>
+                                <Disc3 size={16} class="vinyl-disc" />
+                            </span>
+                        {/if}
+                    </div>
+                    <div class="header-badges">
+                        {#if gameMode === "race"}
+                            <span class="badge race-badge">
+                                <Zap size={12} />
+                                <span>
+                                    {raceRule === "first"
+                                        ? t("settings.firstWins")
+                                        : t("host.race")}{raceInput ===
+                                    "choices"
+                                        ? ` (${round.choices?.length ?? choiceCount})`
+                                        : ""}
+                                </span>
+                            </span>
+                        {:else if gameMode === "reverse"}
+                            <span class="badge reverse-badge">
+                                <Rewind size={12} />
+                                <span>
+                                    {reverseInput === "choices"
+                                        ? t("host.reverseChoices", {
+                                              count:
+                                                  round.choices?.length ??
+                                                  choiceCount,
+                                          })
+                                        : t("host.reverseRace")}
+                                </span>
+                            </span>
+                        {:else if gameMode === "multipleChoice" && choicePlayStyle === "full30"}
+                            <span class="badge choice-badge">
+                                <ListChecks size={12} />
+                                <span>
+                                    30s ({round.choices?.length ?? choiceCount})
+                                </span>
+                            </span>
+                        {:else if gameMode === "yearGuess"}
+                            <span class="badge year-badge">
+                                <Calendar size={12} />
+                                <span>{t("mode.yearGuess.tag")}</span>
+                            </span>
+                        {:else}
+                            {#if gameMode === "multipleChoice"}
+                                <span class="badge choice-badge">
+                                    <ListChecks size={12} />
+                                    <span>
+                                        {round.choices?.length ?? choiceCount}
+                                    </span>
+                                </span>
+                            {:else if gameMode === "lowpass"}
+                                <span class="badge lowpass-badge">
+                                    <Volume1 size={12} />
+                                    <span>{LOWPASS_LABELS[snippetIndex]}</span>
+                                </span>
+                            {/if}
+                            <span class="badge">{POINTS[snippetIndex]}p</span>
+                        {/if}
+                    </div>
+                </div>
 
-        <PlayerStatusList
-            mode="guessing"
-            {players}
-            {guesses}
-            {myId}
-            showScore={true}
-            {isTurnBased}
-            {activePlayerId}
-        />
+                {#if isTurnBased && activePlayerName}
+                    <div class="turn-banner">
+                        <span>{t("game.currentTurn")}</span>
+                        <strong>{activePlayerName}</strong>
+                    </div>
+                {/if}
+
+                {#if gameMode === "yearGuess"}
+                    <div class="controls">
+                        <button
+                            class="btn secondary"
+                            onclick={handleReplay}
+                            disabled={isLoadingTrack}
+                        >
+                            <RotateCcw size={16} />
+                            <span>
+                                {t("host.replaySecs", { secs: yearDuration })}
+                            </span>
+                        </button>
+                        <button
+                            class="btn primary"
+                            onclick={requestReveal}
+                            disabled={isLoadingTrack}
+                        >
+                            <Eye size={16} />
+                            <span>{t("host.reveal")}</span>
+                        </button>
+                    </div>
+
+                    <button
+                        class="btn secondary compact"
+                        onclick={() => {
+                            hapticTap();
+                            pendingAction = "newSong";
+                        }}
+                        disabled={isLoadingTrack}
+                    >
+                        <Shuffle size={15} />
+                        <span>{t("host.newSong")}</span>
+                    </button>
+                {:else if isStepBasedMode}
+                    {#if gameMode === "lowpass"}
+                        <div class="filter-steps">
+                            {#each LOWPASS_LABELS as label, idx}
+                                <div
+                                    class="filter-step"
+                                    class:passed={idx < snippetIndex}
+                                    class:current={idx === snippetIndex}
+                                >
+                                    <span>{label}</span>
+                                </div>
+                            {/each}
+                        </div>
+                    {:else}
+                        <SnippetProgress
+                            breakpoints={BREAKPOINTS}
+                            {snippetIndex}
+                            playTrigger={round?.playTrigger ?? 0}
+                        />
+                    {/if}
+
+                    <div class="controls">
+                        <button
+                            class="btn secondary"
+                            onclick={handleReplay}
+                            disabled={isLoadingTrack}
+                        >
+                            <RotateCcw size={16} />
+                            <span>{t("host.replay")}</span>
+                        </button>
+                        <button
+                            class="btn primary"
+                            onclick={requestNextSnippet}
+                            disabled={isLoadingTrack}
+                        >
+                            {#if allAnsweredCorrectly || snippetIndex >= BREAKPOINTS.length - 1}
+                                <Eye size={16} />
+                                <span>{t("host.reveal")}</span>
+                            {:else if gameMode === "lowpass"}
+                                <SkipForward size={16} />
+                                <span>
+                                    {t("host.clearer", {
+                                        label: LOWPASS_LABELS[snippetIndex + 1],
+                                    })}
+                                </span>
+                            {:else}
+                                <SkipForward size={16} />
+                                <span>
+                                    {t("host.nextSecs", {
+                                        secs: BREAKPOINTS[snippetIndex + 1],
+                                    })}
+                                </span>
+                            {/if}
+                        </button>
+                    </div>
+
+                    <div class="sub-controls">
+                        <button
+                            class="btn secondary compact"
+                            onclick={requestReveal}
+                            disabled={isLoadingTrack}
+                        >
+                            <Eye size={15} />
+                            <span>{t("host.reveal")}</span>
+                        </button>
+                        <button
+                            class="btn secondary compact"
+                            onclick={() => {
+                                hapticTap();
+                                pendingAction = "newSong";
+                            }}
+                            disabled={isLoadingTrack}
+                        >
+                            <Shuffle size={15} />
+                            <span>{t("host.newSong")}</span>
+                        </button>
+                    </div>
+                {:else}
+                    <div class="race-timer">
+                        <div class="race-track">
+                            {#key round?.playTrigger}
+                                <div
+                                    class="race-fill"
+                                    class:reverse-fill={gameMode === "reverse"}
+                                ></div>
+                            {/key}
+                        </div>
+                        <span class="race-time">{raceSecondsLeft}s</span>
+                    </div>
+
+                    <div class="controls">
+                        <button
+                            class="btn secondary"
+                            onclick={handleReplay}
+                            disabled={isLoadingTrack}
+                        >
+                            <RotateCcw size={16} />
+                            <span>{t("host.restart")}</span>
+                        </button>
+                        <button
+                            class="btn primary"
+                            onclick={requestReveal}
+                            disabled={isLoadingTrack}
+                        >
+                            <Eye size={16} />
+                            <span>{t("host.reveal")}</span>
+                        </button>
+                    </div>
+
+                    <button
+                        class="btn secondary compact"
+                        onclick={() => {
+                            hapticTap();
+                            pendingAction = "newSong";
+                        }}
+                        disabled={isLoadingTrack}
+                    >
+                        <Shuffle size={15} />
+                        <span>{t("host.newSong")}</span>
+                    </button>
+                {/if}
+
+                <PlayerStatusList
+                    mode="guessing"
+                    {players}
+                    {guesses}
+                    {myId}
+                    showScore={true}
+                    {isTurnBased}
+                    {activePlayerId}
+                />
+            </div>
+        {/key}
     {:else if phase === "revealing"}
-        <div class="reveal" in:fade={{ duration: 200 }}>
+        <div class="reveal" in:fly={{ y: 12, duration: 200, easing: cubicOut }}>
             {#if round.reveal?.winnerName}
                 <div class="winner-banner">
                     <Zap size={14} />
@@ -1492,6 +1515,12 @@
 </section>
 
 <style>
+    .phase-stage {
+        display: flex;
+        flex-direction: column;
+        gap: 1rem;
+    }
+
     .reveal-glow {
         position: absolute;
         inset: -20px;
@@ -1836,10 +1865,23 @@
         gap: 0.75rem;
     }
 
+    .controls .btn {
+        min-height: 58px;
+        padding: 0.85rem 1rem;
+        font-size: 0.98rem;
+        line-height: 1.2;
+    }
+
+    .controls .btn.secondary {
+        background: rgba(129, 140, 248, 0.14);
+        border-color: rgba(129, 140, 248, 0.34);
+        color: #e0e7ff;
+    }
+
     .compact {
-        min-height: 42px;
-        padding: 0.5rem 0.75rem;
-        font-size: 0.86rem;
+        min-height: 40px;
+        padding: 0.45rem 0.75rem;
+        font-size: 0.84rem;
     }
 
     .reveal {

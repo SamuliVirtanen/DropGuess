@@ -1,5 +1,6 @@
 <script>
-    import { fade } from "svelte/transition";
+    import { slide, fade } from "svelte/transition";
+    import { cubicOut } from "svelte/easing";
     import { Search, Loader2, X } from "lucide-svelte";
     import { searchSongs } from "../services/itunes.js";
     import { hapticTap } from "../services/haptics.js";
@@ -17,7 +18,6 @@
     let noResults = $state(false);
     let isFallbackSearch = $state(false);
     let isSearchFocused = $state(false);
-    let searchWrapEl = $state(null);
     let searchInputEl = $state(null);
 
     let debounceTimer;
@@ -26,10 +26,10 @@
     let lastTrimmedQuery = "";
     let lastResetKey = "";
 
-    function scrollSearchIntoView() {
-        if (!searchWrapEl) return;
-        searchWrapEl.scrollIntoView({ behavior: "smooth", block: "start" });
-    }
+    let showNoResults = $derived(
+        noResults && !isSearching && searchQuery.trim().length >= 4,
+    );
+    let showDropdown = $derived(suggestions.length > 0 || showNoResults);
 
     function resetSearchState() {
         clearTimeout(debounceTimer);
@@ -49,31 +49,8 @@
             clearTimeout(blurTimer);
             resetSearchState();
             isSearchFocused = false;
+            onFocusChange?.(false);
         }
-    });
-
-    $effect(() => {
-        onFocusChange?.(
-            isSearchFocused && (suggestions.length > 0 || noResults),
-        );
-    });
-
-    $effect(() => {
-        if (
-            !isSearchFocused ||
-            typeof window === "undefined" ||
-            !window.visualViewport
-        ) {
-            return;
-        }
-        const onViewportResize = () => scrollSearchIntoView();
-        window.visualViewport.addEventListener("resize", onViewportResize);
-        return () => {
-            window.visualViewport.removeEventListener(
-                "resize",
-                onViewportResize,
-            );
-        };
     });
 
     $effect(() => {
@@ -87,7 +64,6 @@
     function handleFocus() {
         clearTimeout(blurTimer);
         isSearchFocused = true;
-        setTimeout(scrollSearchIntoView, 180);
     }
 
     function handleBlur() {
@@ -136,9 +112,6 @@
                 suggestions = results;
                 isFallbackSearch = Boolean(results?.fromCatalogFallback);
                 noResults = results.length === 0;
-                if (isSearchFocused && results.length > 0) {
-                    requestAnimationFrame(scrollSearchIntoView);
-                }
             } catch (err) {
                 if (
                     err?.name !== "AbortError" &&
@@ -164,7 +137,7 @@
     }
 </script>
 
-<div class="search-wrap" bind:this={searchWrapEl}>
+<div class="search-wrap">
     <div class="input-box">
         {#if isSearching}
             <Loader2 size={16} class="search-icon spin" />
@@ -194,39 +167,48 @@
         {/if}
     </div>
 
-    {#if isFallbackSearch}
-        <p class="fallback-note">Search busy — showing backup song list</p>
-    {/if}
+    {#if showDropdown}
+        <div
+            class="results-drawer"
+            transition:slide={{ duration: 200, easing: cubicOut }}
+        >
+            {#if isFallbackSearch && suggestions.length > 0}
+                <p class="fallback-note">
+                    Search busy — showing backup song list
+                </p>
+            {/if}
 
-    {#if suggestions.length > 0}
-        <ul class="results">
-            {#each suggestions as track (track.trackId)}
-                <li>
-                    <button
-                        type="button"
-                        class="result-item"
-                        onclick={() => handleSelect(track)}
-                    >
-                        {#if track.albumArtFallback}
-                            <img
-                                src={track.albumArtFallback}
-                                alt=""
-                                referrerpolicy="no-referrer"
-                            />
-                        {/if}
-                        <div class="track-info">
-                            <strong>{track.title}</strong>
-                            {#if track.artist}
-                                <span>{track.artist}</span>
-                            {/if}
-                        </div>
-                    </button>
-                </li>
-            {/each}
-        </ul>
-    {:else if noResults && !isSearching && searchQuery.trim().length >= 4}
-        <div class="no-results" in:fade={{ duration: 120 }}>
-            No matching songs found — check spelling or try artist/title
+            {#if suggestions.length > 0}
+                <ul class="results">
+                    {#each suggestions as track (track.trackId)}
+                        <li>
+                            <button
+                                type="button"
+                                class="result-item"
+                                onclick={() => handleSelect(track)}
+                            >
+                                {#if track.albumArtFallback}
+                                    <img
+                                        src={track.albumArtFallback}
+                                        alt=""
+                                        referrerpolicy="no-referrer"
+                                    />
+                                {/if}
+                                <div class="track-info">
+                                    <strong>{track.title}</strong>
+                                    {#if track.artist}
+                                        <span>{track.artist}</span>
+                                    {/if}
+                                </div>
+                            </button>
+                        </li>
+                    {/each}
+                </ul>
+            {:else if showNoResults}
+                <div class="no-results" in:fade={{ duration: 120 }}>
+                    No matching songs found — check spelling or try artist/title
+                </div>
+            {/if}
         </div>
     {/if}
 </div>
@@ -235,12 +217,17 @@
     .search-wrap {
         display: flex;
         flex-direction: column;
-        gap: 0.55rem;
-        scroll-margin-top: 0.75rem;
+    }
+
+    .results-drawer {
+        padding-top: 0.55rem;
+        display: flex;
+        flex-direction: column;
+        gap: 0.45rem;
     }
 
     .fallback-note {
-        margin: -0.2rem 0 0;
+        margin: 0;
         font-size: 0.74rem;
         color: var(--muted);
         text-align: center;

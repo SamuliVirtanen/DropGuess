@@ -1,5 +1,6 @@
 <script>
-  import { scale, fade } from "svelte/transition";
+  import { scale, fade, fly } from "svelte/transition";
+  import { cubicOut } from "svelte/easing";
   import {
     Disc3,
     LogOut,
@@ -441,7 +442,7 @@
   </header>
 
   {#if !roomCode}
-    <section class="card" in:fade={{ duration: 150 }}>
+    <section class="card" in:fly={{ y: 8, duration: 180, easing: cubicOut }}>
       <h2>{t("lobby.joinGame")}</h2>
       <form onsubmit={handleJoinRoom}>
         <input
@@ -491,7 +492,7 @@
       </p>
     </section>
   {:else if gameStatus === "lobby"}
-    <section class="card" in:fade={{ duration: 150 }}>
+    <section class="card" in:fly={{ y: 8, duration: 180, easing: cubicOut }}>
       <div class="room-banner">
         <span class="label">{t("lobby.roomCode").toUpperCase()}</span>
         <button class="code-display" onclick={copyCode}>
@@ -532,7 +533,11 @@
               <li
                 class="player-chip"
                 class:is-me={player.id === myId}
-                transition:scale={{ duration: 180 }}
+                transition:scale={{
+                  duration: 160,
+                  start: 0.9,
+                  easing: cubicOut,
+                }}
               >
                 <span class="dot"></span>
                 <span class="player-name">{player.name}</span>
@@ -591,7 +596,7 @@
       <PlayerGame {roomCode} {roomData} {myId} />
     {/if}
   {:else if gameStatus === "finished"}
-    <section class="card" in:fade={{ duration: 180 }}>
+    <section class="card" in:fly={{ y: 12, duration: 200, easing: cubicOut }}>
       <div class="finish-header">
         <h2>{t("finish.title")}</h2>
         <p class="muted">
@@ -648,8 +653,8 @@
           <div
             class="start-toast"
             role="alert"
-            in:scale={{ duration: 150, start: 0.94 }}
-            out:fade={{ duration: 150 }}
+            in:scale={{ duration: 150, start: 0.94, easing: cubicOut }}
+            out:fade={{ duration: 140 }}
           >
             <AlertCircle size={16} />
             <span>{startNotice}</span>

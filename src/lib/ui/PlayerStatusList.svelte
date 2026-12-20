@@ -1,5 +1,6 @@
 <script>
-    import { flip } from "svelte/animate";
+    import { scale } from "svelte/transition";
+    import { cubicOut } from "svelte/easing";
     import {
         CheckCircle2,
         Lock,
@@ -37,11 +38,17 @@
         {@const isMe = p.id === myId}
         {@const isActiveTurn =
             mode !== "guessing" || !isTurnBased || p.id === activePlayerId}
-        <div
-            class="player-row"
-            class:is-me={isMe}
-            animate:flip={{ duration: 260 }}
-        >
+        {@const pillKey =
+            mode === "voting"
+                ? v?.optionId
+                    ? "voted"
+                    : "thinking"
+                : mode === "bluffing"
+                  ? (g?.status ?? "thinking")
+                  : isActiveTurn
+                    ? `${g?.status ?? "thinking"}_${g?.wrongAt ?? ""}`
+                    : "waiting"}
+        <div class="player-row" class:is-me={isMe}>
             <span class="name">
                 <span class="player-name-text">{p.name}</span>
                 {#if (p.streak ?? 0) >= 2}
@@ -58,55 +65,85 @@
                 {/if}
             </span>
 
-            {#if mode === "voting"}
-                <span class="pill {v?.optionId ? 'correct' : 'thinking'}">
-                    {#if v?.optionId}
-                        <CheckCircle2 size={13} />
-                        <span>{t("game.voted")}</span>
-                    {:else}
-                        <span>...</span>
-                    {/if}
-                </span>
-            {:else if mode === "bluffing"}
-                <span class="pill {g?.status ?? 'thinking'}">
-                    {#if g?.status === "bluff_locked"}
-                        <Lock size={13} />
-                        <span>{t("game.ready")}</span>
-                    {:else if g?.status === "too_real" || g?.status === "duplicate_bluff"}
-                        <AlertCircle size={13} />
-                        <span>Retrying</span>
-                    {:else if g?.status === "skipped"}
-                        <MinusCircle size={13} />
-                        <span>{t("game.skip")}</span>
-                    {:else}
-                        <span>...</span>
-                    {/if}
-                </span>
-            {:else if isActiveTurn}
-                <span class="pill {g?.status ?? 'thinking'}">
-                    {#if g?.status === "correct"}
-                        <CheckCircle2 size={13} />
-                        <span>
-                            {g.rank ? `#${g.rank} ` : ""}+{g.pointsEarned}p
-                        </span>
-                    {:else if g?.status === "locked"}
-                        <Lock size={13} />
-                        <span>{t("game.locked")}</span>
-                    {:else if g?.status === "wrong" || g?.status === "wrong_locked"}
-                        <XCircle size={13} />
-                        <span>{t("game.wrong")}</span>
-                    {:else if g?.status === "skipped"}
-                        <MinusCircle size={13} />
-                        <span>{t("game.skip")}</span>
-                    {:else}
-                        <span>...</span>
-                    {/if}
-                </span>
-            {:else}
-                <span class="pill thinking">
-                    <span>{t("game.waiting")}</span>
-                </span>
-            {/if}
+            {#key pillKey}
+                {#if mode === "voting"}
+                    <span
+                        class="pill {v?.optionId ? 'correct' : 'thinking'}"
+                        in:scale={{
+                            duration: 160,
+                            start: 0.84,
+                            easing: cubicOut,
+                        }}
+                    >
+                        {#if v?.optionId}
+                            <CheckCircle2 size={13} />
+                            <span>{t("game.voted")}</span>
+                        {:else}
+                            <span>...</span>
+                        {/if}
+                    </span>
+                {:else if mode === "bluffing"}
+                    <span
+                        class="pill {g?.status ?? 'thinking'}"
+                        in:scale={{
+                            duration: 160,
+                            start: 0.84,
+                            easing: cubicOut,
+                        }}
+                    >
+                        {#if g?.status === "bluff_locked"}
+                            <Lock size={13} />
+                            <span>{t("game.ready")}</span>
+                        {:else if g?.status === "too_real" || g?.status === "duplicate_bluff"}
+                            <AlertCircle size={13} />
+                            <span>Retrying</span>
+                        {:else if g?.status === "skipped"}
+                            <MinusCircle size={13} />
+                            <span>{t("game.skip")}</span>
+                        {:else}
+                            <span>...</span>
+                        {/if}
+                    </span>
+                {:else if isActiveTurn}
+                    <span
+                        class="pill {g?.status ?? 'thinking'}"
+                        in:scale={{
+                            duration: 160,
+                            start: 0.84,
+                            easing: cubicOut,
+                        }}
+                    >
+                        {#if g?.status === "correct"}
+                            <CheckCircle2 size={13} />
+                            <span>
+                                {g.rank ? `#${g.rank} ` : ""}+{g.pointsEarned}p
+                            </span>
+                        {:else if g?.status === "locked"}
+                            <Lock size={13} />
+                            <span>{t("game.locked")}</span>
+                        {:else if g?.status === "wrong" || g?.status === "wrong_locked"}
+                            <XCircle size={13} />
+                            <span>{t("game.wrong")}</span>
+                        {:else if g?.status === "skipped"}
+                            <MinusCircle size={13} />
+                            <span>{t("game.skip")}</span>
+                        {:else}
+                            <span>...</span>
+                        {/if}
+                    </span>
+                {:else}
+                    <span
+                        class="pill thinking"
+                        in:scale={{
+                            duration: 160,
+                            start: 0.84,
+                            easing: cubicOut,
+                        }}
+                    >
+                        <span>{t("game.waiting")}</span>
+                    </span>
+                {/if}
+            {/key}
         </div>
     {/each}
 </div>

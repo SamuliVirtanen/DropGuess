@@ -203,3 +203,21 @@ input[type="range"] {
 .btn.danger:hover:not(:disabled) {
   background: rgba(239, 68, 68, 0.26);
 }
+
+html {
+  scroll-behavior: smooth;
+  overflow-anchor: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
